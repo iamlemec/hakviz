@@ -1,0 +1,259 @@
+# Hakviz voyage map
+
+Build a static React app with a GPU-accelerated gum-jsx map. Prepare a small
+search index from Hakluyt at build time, load it once and run every date query
+in the browser. Fetch the full catalogue entry and citations when someone
+selects a voyage.
+
+**Which voyages could have been underway on 1 June 1590?** The current
+extract gives 15 possible matches. Ten have mapped calls. Three have dates
+that bracket the day even under the narrowest reading of their endpoints.
+None has a mapped arrival or departure dated to that day.
+
+The map should make those distinctions visible. Draw the known itinerary of
+each matching voyage. Highlight calls with date evidence in the selection.
+Leave the ship's position between calls unknown.
+
+## The first screen
+
+Open on **1590** with a world map, a timeline below it and a results list
+beside it. Show **60 voyages · 35 mapped · 25 without points**. Count each
+`voyage_id` once, including each fleet. A name can recur on different voyages
+and most records have no ship name.
+
+1. Click a year or drag across years. For finer control, enter a year, month
+   or day, or two inclusive bounds. Keep the map view steady while changing
+   dates. Offer **Between endpoints**, **Undated** and a reset to 1590.
+2. List the ship name when available, title, vessel or fleet, evidence span
+   and mapped calls out of total calls. Flag partial or conflicting dates.
+   Keep unmapped voyages in the list. Distinguish an empty result from
+   matches without coordinates.
+3. Focus a row to highlight its itinerary. Select it or a map mark to open the
+   voyage. When marks overlap, offer all matching voyages and their visits.
+   Keep the selection while it still matches. Offer **Fit voyage** explicitly.
+4. Show the original date wording, ordered calls, missing locations, reasons
+   for breaks, purpose, outcome, notes and references. Selecting a call in the
+   list locates it if mapped. On narrow screens put the list and details in
+   a sheet below the map. All actions must work by keyboard and touch.
+
+For example, selecting **Hopewell** (8390) on 1 April 1590 highlights the
+reported arrival at “Santa Cruz road off Barbary” (Agadir roadstead). On
+1 June the same voyage still matches, with no highlighted call. Its 17 calls
+include 10 points and two visits to Plymouth.
+
+## Date rules
+
+Use Hakluyt's [reported dates and route rules](../../hakluyt/docs/EXTRACTION.md#read-the-map).
+All windows are closed intervals. For day `d` query `[d, d]`. Expand an
+incomplete lower bound to the first day and an upper bound to the last day
+of its month or year. Reject reversed bounds and invalid dates inline.
+
+| View | Match against the selected window |
+| --- | --- |
+| Possible voyages (default) | Overlap with `[first_key, last_key]`. Keep `partial` and `endpoints` and flag `date_conflict`. |
+| Between endpoints | Require `endpoints`, no conflict and overlap with the nonempty interval `[start_max, end_min]`. |
+| Undated | Show only `undated` records. Disable the date controls and retain the previous window for return. |
+
+Use the same predicate for a mapped call's arrival and departure, separately.
+Highlight the call once if either overlaps the window within a matching
+voyage. Say which event matched and display its range. An intervening day
+alone does not establish a visit. Keep conflicting readings visible in the
+detail even when Hakluyt excluded them from the voyage span.
+
+```ts
+function overlaps(a: number | null, b: number | null, lo: number, hi: number) {
+  return a !== null && b !== null && a <= b && a <= hi && b >= lo
+}
+```
+
+The outer span can come from a single call or cover gaps between competing
+readings. Voyage 8363 has departure readings in 1492 and 1592. It matches
+1590 in the default view even though `date_conflict` is false. Explain this
+in **Why this match?** using the source wording. Even a voyage bracketed by
+both endpoints may have spent the day in port.
+
+Compare signed integers `year * 10000 + month * 100 + day`. Convert a BCE
+year `n` to `1 - n` and recover the year with `Math.floor(key / 10000)`.
+Display 1 BCE followed by 1 CE. Preserve reported calendar labels, allowing
+29 February where either Julian or Gregorian rules permit it. Use calendar
+components for stepping. Never subtract date keys for duration or pass them
+through a browser date picker or local time zone.
+
+## Build the browser data
+
+Use `bun run data` to invoke `scripts/export.py` with the Python DuckDB
+installation already used by Hakluyt. Default to `../hakluyt/.venv/bin/python`
+and `../hakluyt/build/hakluyt/`, with overrides for other checkouts. Read the
+finished build in place. Keep generated files in ignored `public/data/`.
+
+| Input | Use |
+| --- | --- |
+| `build.json` | Require schema version 2. Carry the build date, run and coverage into the index. |
+| `voyages.parquet` | One row per voyage, including the ordered `route`. Sort by `first_key NULLS LAST, voyage_id`. |
+| `voyages.duckdb` (read-only) | Supply the original calls, place names, event bounds, geographic sources and voyage notes. |
+
+Parquet omits call numbers. For each voyage, pair route entries by position
+with `points` sorted by `call_no`. Check lengths, coordinates and precision.
+For each point, `break_before` must be true exactly when no `legs` row ends
+at that call. Repeated coordinates make a coordinate join unsafe.
+
+Read all `calls` with a left join to `places` by `place_id`. Attach events to
+points by `(voyage_id, call_no)`. Preserve the entire call list for details,
+including empty lists. Verify IDs, shared voyage fields and coverage totals
+across the inputs. Fail on mismatch. Keep nulls and export BIGINT IDs as
+decimal strings.
+
+### Files served
+
+- `index.json` contains `{format: 1, build, pageSize: 128, pages, voyages}`.
+  Each voyage carries `voyage_id`, `title`, `ship_name`, `record_scope`,
+  `first_key`, `last_key`, `time_basis`, `date_conflict`, start and end
+  `_min` and `_max`, `call_count` and `route`. Each point carries `lon`,
+  `lat`, `approximate`, `break_before`, `call_no`, place `name` and arrival
+  and departure `_min` and `_max`. Mapped count is `route.length`.
+- `pages` lists content-hashed detail filenames. For original zero-based row
+  `i`, fetch `pages[Math.floor(i / pageSize)]` and look up the voyage by ID.
+  Each page holds full voyage rows with all calls in order, including
+  unmatched labels, match status, link flags, date text and place evidence.
+  Never use the position in a filtered result to find a page.
+
+Measured in memory on the 16 December 2026 build (`hakluyt1`), compact JSON
+for this index was **1.53 MiB raw, 172 KiB gzipped**. The 26 detail pages
+had a median of **39 KiB gzipped** and a maximum of **58 KiB**. The source
+Parquet file alone is 537 KiB. Preparing the index once saves the browser
+from loading a SQL engine, decoding Parquet or parsing long notes at startup.
+
+Serve JSON with HTTP compression. Revalidate the index and cache hashed pages
+as immutable. Publish pages before the index. Load the index and land in
+parallel, resolve paths under Vite's base URL and cache page requests by URL.
+Ignore late responses for a previous selection. A failed page gets a retry
+in the detail pane while the map remains usable. Report an incompatible
+index or failed load separately from zero matches.
+
+## Query and render
+
+Use Bun for dependencies, scripts and tests. Build with Vite, strict
+TypeScript, React and the [Tailwind Vite plugin](https://tailwindcss.com/docs/installation/using-vite).
+`bun run dev` and `bun run build` prepare the data before starting Vite or
+building the static site. Type-check the production build. Only `dist/`
+needs to be served.
+
+Use `@gum-jsx/core` for layout, `@gum-jsx/maps` for geography,
+`@gum-jsx/gpu` for drawing the map and `@gum-jsx/react` for the timeline
+and SVG fallback. Follow [Gum Studio's linked packages](../../gum/package.json)
+and pin the [Gum workspace](../../gum-jsx/) for builds (reviewed at
+`8af4231`, GPU `feed65f`). Resolve one copy of core and React in Vite.
+Hakviz calls Gum's public APIs for all visualization work. The maps package
+uses [D3 internally for projection](../../gum-jsx/gum-jsx-maps/package.json).
+
+### Browser index
+
+In `src/catalogue.ts`, keep the sorted array intact, map ID to row number
+and save the first undated offset. For a dated query, binary-search the dated
+prefix for the first `first_key > hi`, scan earlier rows and discard those
+with `last_key < lo`. Apply the optional endpoint rule and inspect points
+only for survivors. Return row numbers and matching call numbers. Cost is
+`O(log n + k + p)` for `k` candidate rows and `p` retained points. Even the
+widest dated search here visits only 1,864 rows and 2,149 points.
+
+In `src/dates.ts`, derive timeline counts by adding one at each voyage's
+first year and subtracting one after its last, then taking a running sum.
+Use the active view's bounds. Label bars as voyages overlapping each year.
+Start zoomed to 1500–1599, where 1,655 voyages overlap. Derive the full
+extent from the data (590 BCE–1879 CE in this build). Let users zoom out
+to it and recenter on dates entered outside the visible years.
+
+In React, keep the window, view and selected ID together. Derive the list,
+counts and map from one query result. Keep pan and zoom local to the map.
+Update at most once per animation frame while brushing and write committed
+state to the URL, for example `?from=1590-04-01&to=1590-04-01&voyage=8390`.
+Render the first 50 rows with **Show more**. Keep map results independent of
+list pagination.
+
+Render yearly counts with `GUM.BarPlot` inside `<Gum>`. Use numeric years
+and explicit BCE/CE tick labels. Place keyboard-accessible range handles over
+the plot frame. Dragging changes the selection without rebuilding the bars.
+
+### Gum map layers
+
+Follow the [Gum map example](../../gum-jsx/gum-jsx-gpu/examples/map/scene.ts).
+Construct `GeoMap` and `Points` in TypeScript. Use a `LayoutPass` to produce
+immutable fragments. Give both layers the same pixel dimensions, padding,
+`projection: 'equalEarth'`, `fit_to: 'sphere'` and `border_mode: 'none'`.
+
+1. **Land.** Prepare [Natural Earth land](https://github.com/topojson/world-atlas)
+   from `world-atlas/land-50m.json` once with
+   `prepare_geo_source(topojson(data, 'land'))`. Register it on the pass
+   and refer to it by `source_resource`. Draw only coastline, land and water.
+2. **Voyages.** Create a GeoJSON `LineString` in `[lon, lat]` order for
+   each nonzero leg where `break_before` is false. Pass the collection
+   through `geojson()` to a transparent `GeoMap` with explicit strokes and
+   `clip_angle: null`. This splits Pacific crossings at the antimeridian.
+   Cache projected legs by voyage and viewport size. Add calls with
+   `Points` grouped by style, including isolated visits.
+
+Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
+for adapted locations and keep each `location_source` available.
+
+- Use dashed links if either end is approximate. Label links **Call order**.
+- Use hollow circles for areas and solid dots for sites. Ring matching
+  events with a solid line for a single reported day or a dashed line for
+  a date range. All 2,875 mapped calls in this build are approximate. Only
+  23 of 938 legs have single-day departure and arrival readings in order.
+  Avoid moving ship markers or inferred tracks.
+- Draw the selected voyage last with stronger strokes and numbered calls.
+  Group coincident points for display, retaining every voyage ID and call
+  number. Offer zoom buttons, a reset and a text equivalent in the list.
+
+### GPU rendering and input
+
+Use [Gum's CanvasKit backend](../../gum-jsx/gum-jsx-gpu/README.md) over
+WebGL2. Pin `canvaskit-wasm@0.42.0` and import the standard
+`canvaskit-wasm/bin/canvaskit.wasm?url` through Vite. Serve it locally as
+`application/wasm`. The binary alone is 2.81 MiB gzipped. Load it asynchronously
+and show the same fragments with `<GumFragment>` until the first GPU draw.
+
+- Stack a land canvas and a transparent voyage canvas. Call
+  `await create_gpu_renderer(canvas, { wasm_url })` once per canvas. Both
+  share Wasm initialization. Each draw clears its canvas, so a date change
+  redraws only the voyage layer.
+- Compose cached fragments with `make_fragment` and `place_fragment`.
+  Use `renderer.render(fragment)` for changed layers. Keep projection and
+  date filtering on the CPU. Batch gestures into one update per animation
+  frame. Apply the same pan and zoom transform to both layers and labels.
+- React handles pointer capture, wheel and pinch on the map container.
+  Invert the view transform for hit testing against projected calls and
+  clipped leg segments. Keep a screen-sized hit tolerance. Put live labels,
+  focus and tooltips in the DOM because the GPU backend skips live text.
+- On resize, update layout and call `renderer.resize(size, devicePixelRatio)`
+  before drawing. Call `dispose()` on unmount or failure, including for
+  renderers that finish loading late. If Wasm or WebGL2 fails or the context
+  is lost, keep SVG interactive. Retry with fresh canvases and the current
+  selection.
+
+## Checks before release
+
+Compare the exported index and browser results with direct DuckDB queries.
+These are reference counts for this build, never constants in the app.
+
+| Selection | Voyages | Mapped voyages | Mapped calls | Calls with a matching event |
+| --- | ---: | ---: | ---: | ---: |
+| 1590 | 60 | 35 | 69 | 9 |
+| 1 April 1590 | 15 | 10 | 26 | 1 |
+| 1 June 1590 | 15 | 10 | 26 | 0 |
+| 1585–1599 | 789 | 449 | 1,015 | 134 |
+| All dated | 1,864 | 992 | 2,149 | 294 |
+| Undated | 1,437 | 524 | 726 | — |
+
+1. Check inclusive edges, nulls, 443 BCE (two matches, one mapped), and
+   **Between endpoints** on 1 June 1590 (three matches, two mapped).
+2. Inspect Hopewell's break from call 2 to 7, the three unconnected points
+   of 8930, repeated visits on 67 and the Pacific crossing on 8364.
+3. Try a keyboard-only search, a shared link, a phone layout and a failed
+   detail fetch. Scrub dates with the network disabled after loading.
+4. Compare the GPU and SVG views after pan, zoom and resize. Force context
+   loss and verify the selection, labels, hit targets and keyboard controls
+   survive. Check `renderer.info.renderer` for the actual WebGL driver.
+5. Measure cold Wasm startup separately from query, layout and drawing.
+   Target under 50 ms from input to visible marks at the 95th percentile on
+   a midrange phone. GPU submission returns before the frame is displayed.
