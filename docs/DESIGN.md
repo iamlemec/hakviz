@@ -32,8 +32,9 @@ and most records have no ship name.
    voyage. When marks overlap, offer all matching voyages and their visits.
    Keep the selection while it still matches. Offer **Fit voyage** explicitly.
 4. Show the original date wording, ordered calls, missing locations, reasons
-   for breaks, purpose, outcome, notes and references. Selecting a call in the
-   list locates it if mapped. On narrow screens put the list and details in
+   for breaks, purpose, outcome and notes. **Sources** opens the voyage
+   citation with a collapsible list of location sources grouped by reference.
+   Selecting a call locates it if mapped. On narrow screens put the list and details in
    a sheet below the map. All actions must work by keyboard and touch.
 
 For example, selecting **Hopewell** (8390) on 1 April 1590 highlights the
@@ -156,41 +157,84 @@ only for survivors. Return row numbers and matching call numbers. Cost is
 `O(log n + k + p)` for `k` candidate rows and `p` retained points. Even the
 widest dated search here visits only 1,864 rows and 2,149 points.
 
-In `src/dates.ts`, derive timeline counts by adding one at each voyage's
-first year and subtracting one after its last, then taking a running sum.
-Use the active view's bounds. Label bars as voyages overlapping each year.
-Start zoomed to 1500–1599, where 1,655 voyages overlap. Derive the full
-extent from the data (590 BCE–1879 CE in this build). Let users zoom out
-to it and recenter on dates entered outside the visible years.
+Start the timeline at 1500–1599, where 1,655 voyages overlap. Derive the
+full extent from the data (590 BCE–1879 CE in this build). Keep the visible
+window separate from the selected dates. Zoom around the pointer or selection,
+pan by half a window, or fit the selection. Only changing dates or filters
+changes the results.
+
+`src/timeScale.ts` divides the window into decades, five-year groups,
+years, months or days. Use the calendar in `src/dates.ts` to convert date
+keys to consecutive indices and back. In `Catalogue.histogram`, apply the
+evidence, search and mapped filters. Add one at each voyage's first visible
+bar and subtract one after its last. A running sum counts each overlapping
+voyage once per bar, even when a bar spans multiple years.
 
 In React, keep the window, view and selected ID together. Derive the list,
-counts and map from one query result. Keep pan and zoom local to the map.
+counts and map from one query result. Keep pan and zoom local to each view.
 Update at most once per animation frame while brushing and write committed
 state to the URL, for example `?from=1590-04-01&to=1590-04-01&voyage=8390`.
 Render the first 50 rows with **Show more**. Keep map results independent of
 list pagination.
 
-Render yearly counts with `GUM.BarPlot` inside `<Gum>`. Use numeric years
-and explicit BCE/CE tick labels. Place keyboard-accessible range handles over
-the plot frame. Dragging changes the selection without rebuilding the bars.
+Render counts with `GUM.BarPlot` inside `<Gum>`. Give nonzero bars a minimum
+visible height and show exact counts on hover. Place the keyboard-accessible
+handles outside the selected bars so both can be grabbed for a single date.
+Snap each handle to the visible units and preserve the other endpoint's
+precision. Dragging the shaded range moves both dates by the same number of
+visible calendar units. Stop at the window edge without shrinking the range.
+Dragging changes the selection without rebuilding the bars.
 
 ### Gum map layers
 
-Follow the [Gum map example](../../gum-jsx/gum-jsx-gpu/examples/map/scene.ts).
-Construct `GeoMap` and `Points` in TypeScript. Use a `LayoutPass` to produce
-immutable fragments. Give both layers the same pixel dimensions, padding,
-`projection: 'equalEarth'`, `fit_to: 'sphere'` and `border_mode: 'none'`.
+Use Gum’s `create_geo_projection` with the same dimensions, rotation
+and `fit_to: 'sphere'` for every layer. Keep the full projection for
+locating calls and fitting voyages. Stream the geography through a copy
+with `clipExtent` set to the padded viewport in map coordinates. Build
+immutable Gum fragments with `draw_path` and `Points`.
 
-1. **Land.** Prepare [Natural Earth land](https://github.com/topojson/world-atlas)
-   from `world-atlas/land-50m.json` once with
-   `prepare_geo_source(topojson(data, 'land'))`. Register it on the pass
-   and refer to it by `source_resource`. Draw only coastline, land and water.
-2. **Voyages.** Create a GeoJSON `LineString` in `[lon, lat]` order for
-   each nonzero leg where `break_before` is false. Pass the collection
-   through `geojson()` to a transparent `GeoMap` with explicit strokes and
-   `clip_angle: null`. This splits Pacific crossings at the antimeridian.
-   Cache projected legs by voyage and viewport size. Add calls with
-   `Points` grouped by style, including isolated visits.
+Open in **Isometric** on one orthographic globe facing 45° W and about
+35.26° N. Keep north up. Horizontal drags change longitude at the same
+rate anywhere on the globe. Vertical drags change latitude and stop at
+the poles. Apply the same rotation and 90° clipping to the land, grid,
+calls, labels and legs. Keep the globe centered and stop zooming out at
+the full disc. On wheel zoom, rotate the globe to keep the place under
+the pointer fixed until it reaches a pole or the horizon. Zoom around
+the center for buttons, keyboard controls and scrolling outside the disc.
+**Fit voyage** turns toward the calls. A route around the world can extend
+beyond the visible hemisphere. Selecting a call brings it to the center.
+The flat options are Equal Earth, Natural Earth, Equirectangular and Mercator.
+Changing projection replaces the projected geometry and route cache together.
+On flat maps, limit normal zoom to fill the pane and constrain panning to
+the projected extent. **View world** and **Fit voyage** may zoom out farther.
+
+1. **Geography.** Draw the ocean and longitude/latitude grid first. Use
+   the merged land and shared country borders from the same [Natural Earth
+   topology](https://github.com/topojson/world-atlas). Draw land over the
+   grid and stroke the `interior_borders` mesh once.
+   Divide stroke widths by the camera scale so lines stay thin at every zoom.
+   Use `countries-110m.json` for overview maps and switch to
+   `countries-50m.json` at 14.5 CSS pixels per degree. Measure at the center
+   of the globe or across the equator on flat maps. Dragging, scrolling
+   and releasing the pointer all use the same scale rule.
+   Modern countries provide geographic context. Place names on wide
+   stretches of land, giving routes, calls and ports priority.
+
+   In [terrain.ts](../src/terrain.ts), index islands and short runs of
+   continental coastlines and borders on the unit sphere. Skip distant
+   islands as whole rings to preserve winding. Retain the endpoints of
+   offscreen runs so a polygon can still enclose the viewport. Clip the
+   result 16 pixels beyond the globe’s viewport to hide closing edges.
+   Flat maps keep 96 pixels of padding to reuse the layer for short pans.
+
+2. **Voyages.** Stream each call and each nonzero leg without a break
+   through Gum’s fitted projection in `[lon, lat]` order. Keep separate
+   subpaths at the horizon so hits never cross an invisible section.
+   Use `clip_angle: null` for flat maps to split crossings at the antimeridian.
+   Cache each voyage’s projected legs until the projection or rotation
+   changes. Clip segments to the viewport with a 16-pixel margin before
+   drawing and hit testing. Preserve dash spacing across hidden sections.
+   Add calls with `Points` grouped by style, including isolated visits.
 
 Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 for adapted locations and keep each `location_source` available.
@@ -201,8 +245,11 @@ for adapted locations and keep each `location_source` available.
   a date range. All 2,875 mapped calls in this build are approximate. Only
   23 of 938 legs have single-day departure and arrival readings in order.
   Avoid moving ship markers or inferred tracks.
-- Draw the selected voyage last with stronger strokes and numbered calls.
-  Group coincident points for display, retaining every voyage ID and call
+- Draw routes and calls in gray. Hovering a route, port or list entry
+  highlights matching voyages in rust with thicker strokes and bold names.
+  Give keyboard focus the same effect. Keep the selected voyage highlighted
+  with numbered calls while the user explores others.
+- Group coincident points for display, retaining every voyage ID and call
   number. Offer zoom buttons, a reset and a text equivalent in the list.
 
 ### GPU rendering and input

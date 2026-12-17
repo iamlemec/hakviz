@@ -1,0 +1,102 @@
+"""Pack one verified Hakluyt build into a static index and on-demand pages."""
+
+from collections import defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import duckdb
+
+SOURCE = Path(os.environ.get("HAKLUYT_BUILD", "../hakluyt/build/hakluyt"))
+OUT = Path("public/data")
+PAGE = 128
+FIELDS = """title record_scope ship_name start_min start_max end_min end_max
+            first_key last_key time_basis date_conflict call_count""".split()
+EVENTS = "arrival_min arrival_max departure_min departure_max".split()
+
+
+def rows(db, sql, args=()):
+    result = db.execute(sql, args)
+    fields = [col[0] for col in result.description]
+    return [dict(zip(fields, row)) for row in result.fetchall()]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(f"{SOURCE}: {message}")
+
+
+def extract(db, coverage):
+    calls = defaultdict(list)
+    for call in rows(db, """
+        SELECT c.* EXCLUDE (suggestion), p.name, p.kind, p.location_source, p.longitude, p.latitude
+        FROM calls c LEFT JOIN places p USING (place_id)
+        ORDER BY c.voyage_id, c.call_no
+    """):
+        calls[call.pop("voyage_id")].append(call)
+
+    details = {row["voyage_id"]: row for row in rows(db, "SELECT * FROM voyages")}
+    legs = set(db.execute("SELECT voyage_id, to_no FROM legs").fetchall())
+    flat = rows(db, """SELECT * FROM read_parquet(?)
+                       ORDER BY first_key NULLS LAST, voyage_id""", [str(SOURCE / "voyages.parquet")])
+    index, records = [], []
+    for row in flat:
+        key = row["voyage_id"]
+        voyage = details.pop(key, None)
+        points = row.pop("route")
+        require(voyage and all(voyage[k] == val for k, val in row.items()), f"voyage {key} differs")
+        stops = calls.pop(key, [])
+        mapped = [c for c in stops if c["longitude"] is not None]
+        require(len(stops) == row["call_count"] and len(mapped) == len(points) == row["mapped_count"],
+                f"wrong call counts on {key}")
+        for point, call in zip(points, mapped):
+            n = call["call_no"]
+            require(point["lon"] == call["longitude"] and point["lat"] == call["latitude"]
+                    and point["approximate"] == (call["kind"] == "area")
+                    and point["break_before"] == ((key, n) not in legs), f"wrong point at {key}.{n}")
+            point.update({k: call[k] for k in ["call_no", "name", *EVENTS]})
+        index.append(dict(voyage_id=str(key), route=points, **{k: row[k] for k in FIELDS}))
+        records.append(dict(voyage, voyage_id=str(key), calls=stops))
+
+    require(not details and not calls, "unpaired records")
+    counts = dict(voyages=len(index), calls=sum(v["call_count"] for v in index),
+                  with_points=sum(bool(v["route"]) for v in index),
+                  mapped_calls=sum(len(v["route"]) for v in index), legs=len(legs),
+                  places=db.execute("SELECT count(*) FROM places").fetchone()[0],
+                  date_conflicts=sum(v["date_conflict"] for v in index))
+    for basis in ("partial", "endpoints", "undated"):
+        counts[basis] = sum(v["time_basis"] == basis for v in index)
+    require(all(coverage.get(k, 0) == val for k, val in counts.items()), "coverage differs from build.json")
+    return index, records
+
+
+def encode(data):
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+
+def main():
+    build = json.loads((SOURCE / "build.json").read_text())
+    require(build["schema_version"] == 2, "expected schema version 2")
+    with duckdb.connect(str(SOURCE / "voyages.duckdb"), read_only=True) as db:
+        index, records = extract(db, build["coverage"])
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    pages = []
+    for i in range(0, len(index), PAGE):
+        data = encode({v["voyage_id"]: v for v in records[i:i + PAGE]})
+        name = f"details-{hashlib.sha256(data).hexdigest()[:16]}.json"
+        (OUT / name).write_bytes(data)
+        pages.append(name)
+    payload = encode(dict(format=1, build=build, pageSize=PAGE, pages=pages, voyages=index))
+    temp = OUT / "index.tmp"
+    temp.write_bytes(payload)
+    temp.replace(OUT / "index.json")
+    for old in OUT.glob("details-????????????????.json"):
+        if old.name not in pages:
+            old.unlink()
+    print(f"{len(index):,} voyages · {len(pages)} detail pages · {len(payload)/1024:.0f} KiB index")
+
+
+if __name__ == "__main__":
+    main()

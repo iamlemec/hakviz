@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "paths": {
+      "@gum-jsx/core": ["./node_modules/@gum-jsx/core/src/index.ts"],
+      "@gum-jsx/core/output": ["./node_modules/@gum-jsx/core/src/engine/output.ts"],
+      "@gum-jsx/maps": ["./node_modules/@gum-jsx/maps/src/index.ts"],
+      "@gum-jsx/math": ["./node_modules/@gum-jsx/math/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}
