@@ -87,9 +87,9 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
           </p>
           <h3>Reading the map</h3>
           <p>
-            Lines show the order of documented calls. Gaps mark missing locations or uncertain links. Circles
-            mark approximate places. A second ring marks an arrival or departure in the selected period. A
-            dashed ring means the date spans multiple days.
+            Lines show the order of documented calls. Gaps mark missing locations or uncertain links. Hollow
+            circles mark approximate places. The itinerary highlights arrival and departure dates that
+            overlap the selected period.
           </p>
           <p>
             A voyage can match on partial dates or between competing readings. Choose “Between endpoints” in
@@ -300,6 +300,14 @@ function List({
   )
 }
 
+function textLines(text: string) {
+  return text.split(/\r\n?|\n/).map((line, i) => (
+    <span className="text-line" key={i}>
+      {line || <br />}
+    </span>
+  ))
+}
+
 function VoyageSources({ title, record, close }: { title: string; record: Detail; close: () => void }) {
   const places = new Map<string, Set<string>>()
   for (const call of record.calls) {
@@ -314,7 +322,7 @@ function VoyageSources({ title, record, close }: { title: string; record: Detail
     <Dialog title="Voyage sources" close={close}>
       <div className="sources">
         <h3>{title}</h3>
-        <p>{record.references}</p>
+        <p>{textLines(record.references)}</p>
         {places.size > 0 && (
           <details>
             <summary>Location sources ({places.size})</summary>
@@ -394,11 +402,10 @@ function RecordPanel({
       </div>
       {sources && record && <VoyageSources title={v.title} record={record} close={() => showSources(false)} />}
       <article className="scroll detail">
-        <small>
-          {v.record_scope} &nbsp; № {v.voyage_id}
-        </small>
         <h2>{v.title}</h2>
-        {v.ship_name && v.ship_name !== shortName(v) && <p>{v.ship_name}</p>}
+        <p className="craft">
+          <small>{v.record_scope}</small> {v.ship_name}
+        </p>
         <div className="dates">
           {when(v)}
           {v.time_basis === 'partial' ? ' · Partial dates' : ''}
@@ -445,7 +452,6 @@ function RecordPanel({
                       {point && (
                         <small>
                           <MapPin size={11} /> {point.name}
-                          {point.approximate ? ' · approximate' : ''}
                         </small>
                       )}
                       {!point && <small>{c.name ? c.name + ' · no coordinates' : c.match_status}</small>}
@@ -459,7 +465,7 @@ function RecordPanel({
                         return (
                           text && (
                             <p key={kind} className={p && overlaps(lo, hi, p) ? 'matched' : ''}>
-                              {kind === 'arrival' ? 'Arrival' : 'Departure'} — {text}
+                              {textLines(`${kind === 'arrival' ? 'Arrival' : 'Departure'} — ${text}`)}
                               {lo !== null && hi !== null && lo !== hi && <small>{spanLabel(lo, hi)}</small>}
                             </p>
                           )
@@ -484,7 +490,7 @@ function RecordPanel({
                 record[key] && (
                   <section key={key}>
                     <h3>{title}</h3>
-                    <p>{record[key]}</p>
+                    <p>{textLines(record[key])}</p>
                   </section>
                 ),
             )}
@@ -527,7 +533,6 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
       <main>
         <AtlasMap
           rows={rows}
-          period={mode === 'undated' ? null : period}
           focus={focus}
           highlight={highlight}
           selected={selected}

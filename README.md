@@ -15,23 +15,20 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open the local URL printed by Vite. Click a bar to select it or drag from
-outside the shaded range to select new dates. Drag the shaded range to move
+Open the local URL printed by Vite. Click a bar to select it. Drag outside
+the shaded range to pan the timeline. Drag the shaded range to move
 both dates together. Drag either red handle to resize the range, or focus it
 and use the arrow keys. Click the date beside the play button for exact entry.
 
-Scroll over the bars or use **−** and **+** to zoom. The scale menu ranges
-from **All years** to **14 days**. Pan with the arrows beside the zoom
-controls. **Fit selection** brings both handles back into view.
-Hover over a bar to see how many voyages overlap that interval.
+Click the timeline or tab to it. Use **←** and **→** to pan, **↑** or **+**
+to zoom in, and **↓** or **−** to zoom out. Scroll over a bar to zoom
+around that interval. Hover over it to see how many voyages overlap it.
 
-Choose a projection in the upper right of the map. **Isometric** opens on a
-single globe facing the North Atlantic. Drag left or right to change longitude
-and up or down to change latitude. North stays up. The arrow keys work too.
-On flat maps the same controls pan. Scroll over a place on the map to zoom
-toward it. The **−** and **+** buttons zoom around the center. **View world**
-zooms out and **Reset map** restores the opening view. **Fit voyage** turns
-the globe toward the route. Select an itinerary call to bring it to the center.
+The isometric globe opens facing the North Atlantic. Drag left or right to
+change longitude and up or down to change latitude. North stays up. Scroll
+over a place to zoom toward it or pinch to zoom. With the map focused, use
+the arrow keys to rotate and **−** or **+** to zoom. **Fit voyage** turns the
+globe toward the route. Select an itinerary call to bring it to the center.
 
 ## Data and production
 

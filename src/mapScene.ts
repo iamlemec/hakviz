@@ -1,25 +1,17 @@
 import { LayoutPass, draw_path, make_fragment, place_fragment, px, Points } from '@gum-jsx/core'
 import type { Fragment, PathCommand, Size } from '@gum-jsx/core'
 import { create_geo_projection, type GeoView } from '@gum-jsx/maps'
-import { indexTerrain, globeCap, flatCap } from './terrain'
+import { indexTerrain, globeCap } from './terrain'
 import { land, coarseLand } from './countries'
 import { home, type Rotation } from './globe'
-import { eventMatch, type Voyage, type Visit } from './catalogue'
-import type { Period } from './dates'
+import type { Voyage, Visit } from './catalogue'
 
 export type XY = [number, number]
 export type Camera = { x: number; y: number; scale: number }
 export type Hit = { voyage: Voyage; point: Visit }
 type Segment = { from: XY; to: XY; voyage: Voyage }
-export type Marker = { at: XY; hits: Hit[]; event: 'day' | 'range' | null; active: boolean }
-export const projections = {
-  isometric: 'Isometric',
-  equalEarth: 'Equal Earth',
-  naturalEarth1: 'Natural Earth',
-  equirectangular: 'Equirectangular',
-  mercator: 'Mercator',
-}
-export type Projection = keyof typeof projections
+export type Marker = { at: XY; hits: Hit[]; active: boolean }
+export const globeRadius = 450
 export type Chart = ReturnType<typeof createChart>
 
 export function screen([x, y]: XY, camera: Camera): XY {
@@ -77,17 +69,11 @@ function trace(projection: GeoProjection) {
   return { stream, take }
 }
 
-export function createChart(name: Projection, rotation: Rotation = home) {
-  const globe = name === 'isometric'
-  const view: GeoView = globe
-    ? { projection: 'orthographic', rotate: rotation, fit_to: 'sphere', clip_angle: 90 }
-    : { projection: name, fit_to: 'sphere', clip_angle: null }
-  const width = globe ? 900 : 1800
-  const pixelsPerDegree = (scale: number) => (width * scale * (globe ? Math.PI : 1)) / 360
-  // Mercator and the globe fit a square. Measure other maps pole to pole.
-  const measure = create_geo_projection(land, view, width, width)
-  const height = globe || name === 'mercator' ? width : measure([0, -90])![1] - measure([0, 90])![1]
-  const projection = height === width ? measure : create_geo_projection(land, view, width, height)
+export function createChart(rotation: Rotation = home) {
+  const view: GeoView = { projection: 'orthographic', rotate: rotation, fit_to: 'sphere', clip_angle: 90 }
+  const diameter = 2 * globeRadius
+  const pixelsPerDegree = (scale: number) => (globeRadius * scale * Math.PI) / 180
+  const projection = create_geo_projection(land, view, diameter, diameter)
 
   // Retain the full projection for fitting voyages, labels and locating calls.
   let point: XY | null
@@ -106,16 +92,11 @@ export function createChart(name: Projection, rotation: Rotation = home) {
     points.point(lon, lat)
     return point
   }
-  function invert([x, y]: XY): XY | null {
-    const ll = projection.invert?.([x, y])
-    if (!ll) return null
-    const xy = project(...ll)
-    return xy && Math.hypot(xy[0] - x, xy[1] - y) < 1 ? ll : null
-  }
 
   function layoutMap(terrain: typeof detailed, extent: Extent, scale: number) {
-    const { stream, take } = trace(create_geo_projection(land, view, width, height).clipExtent(extent))
-    const cap = globe ? globeCap(rotation, width / 2, extent) : flatCap(projection, width, height, extent)
+    const clipped = create_geo_projection(land, view, diameter, diameter).clipExtent(extent)
+    const { stream, take } = trace(clipped)
+    const cap = globeCap(rotation, globeRadius, extent)
     stream.sphere!()
     const ocean = take()
     for (const line of graticule) {
@@ -137,38 +118,21 @@ export function createChart(name: Projection, rotation: Rotation = home) {
     paint(coast, '#decda9')
     paint(borders, 'none', 'rgba(115,87,51,0.55)', 0.65)
     paint(coast, 'none', '#957e58', 0.8)
-    if (globe) paint(ocean, 'none', '#a58b64', 1.1)
-    return make_fragment({ size: { width, height }, clip: { x: 0, y: 0, width, height }, draw })
+    paint(ocean, 'none', '#a58b64', 1.1)
+    const size = { width: diameter, height: diameter }
+    return make_fragment({ size, clip: { x: 0, y: 0, ...size }, draw })
   }
 
-  function extent(size: Size, { x, y, scale }: Camera, pad: number): Extent {
-    return [
-      [(-x - pad) / scale, (-y - pad) / scale],
-      [(size.width - x + pad) / scale, (size.height - y + pad) / scale],
+  function background(size: Size, { x, y, scale }: Camera) {
+    const extent: Extent = [
+      [(-x - margin) / scale, (-y - margin) / scale],
+      [(size.width - x + margin) / scale, (size.height - y + margin) / scale],
     ]
-  }
-
-  // Reuse a small margin for nearby pans. Reclip on zoom to avoid retaining
-  // a whole hemisphere when only a few degrees are on screen.
-  let layer: { scale: number; bounds: Extent; map: Fragment } | undefined
-  function background(size: Size, camera: Camera) {
-    const { x, y, scale } = camera
-    const [[left, top], [right, bottom]] = extent(size, camera, margin)
-    if (
-      !layer ||
-      scale !== layer.scale ||
-      left < layer.bounds[0][0] ||
-      top < layer.bounds[0][1] ||
-      right > layer.bounds[1][0] ||
-      bottom > layer.bounds[1][1]
-    ) {
-      const bounds = extent(size, camera, globe ? margin : 96)
-      const terrain = pixelsPerDegree(scale) >= detailThreshold ? detailed : coarse
-      layer = { scale, bounds, map: layoutMap(terrain, bounds, scale) }
-    }
+    const terrain = pixelsPerDegree(scale) >= detailThreshold ? detailed : coarse
+    const map = layoutMap(terrain, extent, scale)
     return make_fragment({
       size,
-      children: [place_fragment(layer.map, [x, y], [scale, 0, 0, scale, 0, 0])],
+      children: [place_fragment(map, [x, y], [scale, 0, 0, scale, 0, 0])],
     })
   }
 
@@ -196,7 +160,7 @@ export function createChart(name: Projection, rotation: Rotation = home) {
     paths.set(v, result)
     return result
   }
-  return { name, width, height, rotation, pixelsPerDegree, project, invert, background, routePaths }
+  return { rotation, pixelsPerDegree, project, background, routePaths }
 }
 
 const routeGray = '#706f6b'
@@ -232,7 +196,6 @@ export function foreground(
   size: Size,
   camera: Camera,
   rows: Voyage[],
-  period: Period | null,
   focus: ReadonlySet<Voyage>,
 ) {
   const markers = new Map<string, Marker>()
@@ -299,19 +262,11 @@ export function foreground(
         if (!xy) continue
         const at = screen(xy, camera)
         if (at[0] < -15 || at[1] < -15 || at[0] > size.width + 15 || at[1] > size.height + 15) continue
-        marker = { at, hits: [], active: false, event: null }
+        marker = { at, hits: [], active: false }
         markers.set(key, marker)
       }
       marker.hits.push({ voyage, point })
-      // At shared ports, only highlighted voyages can supply a highlighted date ring.
-      if (active && !marker.active) {
-        marker.active = true
-        marker.event = null
-      }
-      if (marker.active === active) {
-        const match = eventMatch(point, period)
-        if (!marker.event || match === 'day') marker.event = match
-      }
+      marker.active ||= active
     }
   }
 
@@ -320,8 +275,7 @@ export function foreground(
   for (const active of [false, true]) {
     const group = dots.filter(m => m.active === active)
     const color = active ? routeAccent : focus.size ? '#99958b' : routeGray
-    const diameter = active ? 10 : 7
-    function points(list: Marker[], diameter: number, fill: string, dash = false) {
+    function points(list: Marker[], fill: string) {
       if (!list.length) return
       layers.push(
         new LayoutPass().layout(
@@ -329,12 +283,11 @@ export function foreground(
             width: px(size.width),
             height: px(size.height),
             space: 'local',
-            point_size: px(diameter),
+            point_size: px(active ? 10 : 7),
             points: list.map(({ at: [x, y] }) => [x / size.width, y / size.height] as XY),
             fill,
             stroke: color,
             stroke_width: px(active ? 2.2 : 1.5),
-            stroke_dasharray: dash ? [px(3), px(2)] : undefined,
           }),
         ),
       )
@@ -342,21 +295,12 @@ export function foreground(
 
     points(
       group.filter(m => m.hits.every(h => h.point.approximate)),
-      diameter,
       '#fff5db',
     )
     points(
       group.filter(m => m.hits.some(h => !h.point.approximate)),
-      diameter,
       color,
     )
-    for (const type of ['day', 'range'])
-      points(
-        group.filter(m => m.event === type),
-        diameter + 7,
-        'none',
-        type === 'range',
-      )
   }
   const fragment = make_fragment({
     size,
@@ -366,10 +310,13 @@ export function foreground(
   return { fragment, dots, segments }
 }
 
-export function pick(scene: ReturnType<typeof foreground>, [x, y]: XY, tolerance: number) {
-  const points = scene.dots
-    .filter(m => Math.hypot(x - m.at[0], y - m.at[1]) < tolerance)
-    .sort((a, b) => Math.hypot(x - a.at[0], y - a.at[1]) - Math.hypot(x - b.at[0], y - b.at[1]))
+export function pick(scene: ReturnType<typeof foreground>, [x, y]: XY, tolerance: number, marker?: Marker) {
+  // A port label identifies one location even when several dots are close together.
+  const points = marker
+    ? [marker]
+    : scene.dots
+        .filter(m => Math.hypot(x - m.at[0], y - m.at[1]) < tolerance)
+        .sort((a, b) => Math.hypot(x - a.at[0], y - a.at[1]) - Math.hypot(x - b.at[0], y - b.at[1]))
   const voyages = new Set<Voyage>()
   for (const m of points) for (const h of m.hits) voyages.add(h.voyage)
   if (!points.length)

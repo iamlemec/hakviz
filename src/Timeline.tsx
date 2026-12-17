@@ -1,18 +1,7 @@
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Gum, GUM } from '@gum-jsx/react'
 import { Fonts } from '@gum-jsx/core'
-import {
-  CalendarDays,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Minus,
-  Pause,
-  Play,
-  Plus,
-  Scan,
-  X,
-} from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react'
 import { period, spanLabel, step, year, type Span, type Period } from './dates'
 import { axisTicks, clamp, fit, levels, timeScale } from './timeScale'
 import type { Catalogue, Query } from './catalogue'
@@ -136,7 +125,8 @@ const Bars = memo(function Bars({ counts, w, h }: { counts: number[]; w: number;
 type Props = { catalogue: Catalogue; q: Query; update: (patch: Partial<Query>) => void }
 type Edge = 'start' | 'end'
 type Drag = {
-  action: Edge | 'select' | 'move'
+  action: Edge | 'pan' | 'move'
+  start: number
   origin: number
   x: number
   pointer: number
@@ -194,6 +184,15 @@ export function Timeline({ catalogue, q, update }: Props) {
   }
   function pan(direction: number) {
     show(windowAt(start + direction * Math.ceil(count / 2)))
+  }
+  function viewKey(e: React.KeyboardEvent) {
+    if (disabled || modal || drag.current || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'ArrowLeft') pan(-1)
+    else if (e.key === 'ArrowRight') pan(1)
+    else if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') zoom(level + 1)
+    else if (e.key === 'ArrowDown' || e.key === '-') zoom(level - 1)
+    else return
+    e.preventDefault()
   }
   function choose(next: Period) {
     show(fit(next, domain(catalogue.extent, next), true))
@@ -257,38 +256,42 @@ export function Timeline({ catalogue, q, update }: Props) {
 
   const x = (i: number) => ((i - start) / count) * 100 + '%'
   function position(e: React.PointerEvent) {
+    const edge = (e.target as HTMLElement).dataset.handle
+    if (edge) return clamp(edge === 'start' ? a : b, start, end)
     const rect = track.current!.getBoundingClientRect()
-    const active = drag.current
-    if (!active) {
-      const edge = (e.target as HTMLElement).dataset.handle
-      if (edge) return clamp(edge === 'start' ? a : b, start, end)
-    }
-    // Measure from the grab point so the range never jumps to the pointer.
-    const i =
-      active && active.action !== 'select'
-        ? active.origin + Math.round(((e.clientX - active.x) / rect.width) * count)
-        : start + Math.floor(((e.clientX - rect.left) / rect.width) * count)
-    return clamp(
-      i,
-      active?.action === 'end' ? Math.max(start, a) : start,
-      active?.action === 'start' ? Math.min(end, b) : end,
-    )
+    return clamp(start + Math.floor(((e.clientX - rect.left) / rect.width) * count), start, end)
   }
   function resizeRange(edge: Edge, at: number) {
     // Preserve the opposite endpoint exactly, including finer typed dates.
     return edge === 'start' ? period(bin(Math.min(b, at)).from, p.to) : period(p.from, bin(Math.max(a, at)).to)
   }
-  function brush(at: number) {
-    const { action, origin, initial } = drag.current!
-    let next: Period
-    if (action === 'move') next = scale.shift(initial, at - origin, start)
-    else if (action === 'select') next = period(bin(Math.min(origin, at)).from, bin(Math.max(origin, at)).to)
-    else next = at === origin ? initial : resizeRange(action, at)
+  function dragTo(e: React.PointerEvent, active: Drag) {
+    const { action, origin, initial } = active
+    const dx = e.clientX - active.x
+    const delta = Math.round((dx / e.currentTarget.getBoundingClientRect().width) * count)
+    active.moved ||= delta !== 0 || Math.abs(dx) >= 3
     cancelAnimationFrame(pending.current)
+    if (action === 'pan') {
+      if (!active.moved) return
+      mark(undefined)
+      // Keep the grabbed bar under the pointer as the window moves.
+      const next = windowAt(active.start - delta)
+      if (next.start !== start) pending.current = requestAnimationFrame(() => show(next))
+      return
+    }
+    const at = clamp(
+      origin + delta,
+      action === 'end' ? Math.max(start, a) : start,
+      action === 'start' ? Math.min(end, b) : end,
+    )
+    mark(at)
+    let next = initial
+    if (action === 'move') next = scale.shift(initial, at - origin, start)
+    else if (at !== origin) next = resizeRange(action, at)
     if (next.from === p.from && next.to === p.to) return
     pending.current = requestAnimationFrame(() => update({ period: next }))
   }
-  function key(e: React.KeyboardEvent, edge: Edge) {
+  function handleKey(e: React.KeyboardEvent, edge: Edge) {
     const current = edge === 'start' ? a : b
     const page = Math.ceil(count / 10)
     const moves: Record<string, number> = {
@@ -314,7 +317,15 @@ export function Timeline({ catalogue, q, update }: Props) {
   const tipIndex = hover === undefined ? -1 : hover - start
   const tip = bins[tipIndex]
   return (
-    <section className={'timeline' + (disabled ? ' disabled' : '')} aria-label="Voyage timeline">
+    <section
+      className={'timeline' + (disabled ? ' disabled' : '')}
+      aria-label="Voyage timeline"
+      aria-description={
+        disabled ? undefined : 'Pan with left and right arrows. Zoom with up and down or plus and minus.'
+      }
+      tabIndex={disabled ? undefined : 0}
+      onKeyDown={viewKey}
+    >
       <div className="time-actions flex items-center">
         <button
           className="play"
@@ -347,65 +358,9 @@ export function Timeline({ catalogue, q, update }: Props) {
             </button>
           </div>
         )}
-        {!disabled && (
-          <div className="time-tools ml-auto flex items-center" role="group" aria-label="Timeline view">
-            <span className="instruction">Drag to select · Scroll to zoom</span>
-            <button
-              className="icon"
-              aria-label="Pan timeline earlier"
-              title="Earlier"
-              disabled={start === min}
-              onClick={() => pan(-1)}
-            >
-              <ChevronLeft />
-            </button>
-            <div className="time-zoom flex items-center">
-              <button
-                className="icon"
-                aria-label="Zoom timeline out"
-                title="Zoom out"
-                disabled={level === 0}
-                onClick={() => zoom(level - 1)}
-              >
-                <Minus />
-              </button>
-              <label className="range-select">
-                <select aria-label="Timeline zoom" value={level} onChange={e => zoom(+e.target.value)}>
-                  {levels.map(({ label }, i) => (
-                    <option key={label} value={i}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
-              </label>
-              <button
-                className="icon"
-                aria-label="Zoom timeline in"
-                title="Zoom in"
-                disabled={level === levels.length - 1}
-                onClick={() => zoom(level + 1)}
-              >
-                <Plus />
-              </button>
-            </div>
-            <button
-              className="icon"
-              aria-label="Pan timeline later"
-              title="Later"
-              disabled={end === max}
-              onClick={() => pan(1)}
-            >
-              <ChevronRight />
-            </button>
-            <button
-              className={'icon fit-time' + (!visible ? ' away' : '')}
-              aria-label="Fit selection"
-              title="Fit selection"
-              onClick={() => show(fit(p, extent))}
-            >
-              <Scan />
-            </button>
+        {tip && (
+          <div className="year-tip" style={{ left: `clamp(90px,${x(start + tipIndex + 0.5)},100% - 90px)` }}>
+            {spanLabel(tip.lo, tip.hi)} · {counts[tipIndex]} {counts[tipIndex] === 1 ? 'voyage' : 'voyages'}
           </div>
         )}
       </div>
@@ -418,28 +373,23 @@ export function Timeline({ catalogue, q, update }: Props) {
           toggle(false)
           const target = e.target as HTMLElement
           const edge = target.dataset.handle as Edge | undefined
-          const action = edge ?? (target.classList.contains('band') ? 'move' : 'select')
+          const action = edge ?? (target.classList.contains('band') ? 'move' : 'pan')
           const origin = position(e)
-          drag.current = { action, origin, x: e.clientX, pointer: e.pointerId, initial: p, moved: false }
+          drag.current = { action, start, origin, x: e.clientX, pointer: e.pointerId, initial: p, moved: false }
           target.setPointerCapture(e.pointerId)
           mark(origin)
-          if (action === 'select') brush(origin)
         }}
         onPointerMove={e => {
           if (disabled || !e.isPrimary) return
-          const at = position(e)
-          mark(at)
           const active = drag.current
-          if (active?.pointer === e.pointerId) {
-            active.moved ||= at !== active.origin || Math.abs(e.clientX - active.x) >= 3
-            brush(at)
-          }
+          if (active?.pointer === e.pointerId) dragTo(e, active)
+          else if (!active) mark(position(e))
         }}
         onPointerUp={e => {
           const active = drag.current
-          if (active?.pointer !== e.pointerId || active.action !== 'move') return
-          // Defer a plain click inside the range until it is clearly not a drag.
-          if (!active.moved) update({ period: bin(active.origin) })
+          if (active?.pointer !== e.pointerId || active.moved) return
+          // A click on either side of the selection or inside it selects one bar.
+          if (active.action === 'pan' || active.action === 'move') update({ period: bin(active.origin) })
         }}
         onLostPointerCapture={e => {
           if (drag.current?.pointer === e.pointerId) drag.current = null
@@ -476,16 +426,11 @@ export function Timeline({ catalogue, q, update }: Props) {
                   aria-valuemin={left ? min : a}
                   aria-valuemax={left ? b : max}
                   style={{ left: x(clamp(i, start, end) + (left ? 0 : 1)) }}
-                  onKeyDown={e => key(e, edge)}
+                  onKeyDown={e => handleKey(e, edge)}
                 />
               )
             })}
           </>
-        )}
-        {tip && (
-          <div className="year-tip" style={{ left: `clamp(90px,${x(start + tipIndex + 0.5)},100% - 90px)` }}>
-            {spanLabel(tip.lo, tip.hi)} · {counts[tipIndex]} {counts[tipIndex] === 1 ? 'voyage' : 'voyages'}
-          </div>
         )}
       </div>
       {modal && <Dates value={p} close={() => open(false)} change={choose} />}

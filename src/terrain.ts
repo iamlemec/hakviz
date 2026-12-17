@@ -27,27 +27,6 @@ export function globeCap([lon, lat]: Rotation, radius: number, [[l, t], [r, b]]:
   return { center: vector(-lon, -lat), radius: 2 * Math.sin(angle / 2) }
 }
 
-// The four flat projections have straight parallels, widest at the equator.
-// Bound longitude using the widest and narrowest parallels in view. Travel
-// along a meridian then a parallel bounds the distance to every point.
-export function flatCap(
-  projection: Projection,
-  width: number,
-  height: number,
-  [[l, t], [r, b]]: [XY, XY],
-): Cap | null {
-  const mid = width / 2
-  const north = projection.invert?.([mid, Math.max(0, t)])?.[1]
-  const south = projection.invert?.([mid, Math.min(height, b)])?.[1]
-  if (north == null || south == null) return null
-  const narrow = Math.abs(projection([180, Math.max(Math.abs(north), Math.abs(south))])![0] - mid)
-  const west = Math.max(-180, ((l - mid) * 180) / (l < mid ? narrow : mid))
-  const east = Math.min(180, ((r - mid) * 180) / (r > mid ? narrow : mid))
-  const angle = ((north - south + east - west) * rad) / 2
-  if (!(angle > 0 && angle < Math.PI / 2)) return null
-  return { center: vector((west + east) / 2, (north + south) / 2), radius: 2 * Math.sin(angle / 2) }
-}
-
 function bounds(points: number[][], start: number, end: number) {
   const mid = points[(start + end) >> 1]
   const center = vector(mid[0], mid[1])
@@ -74,11 +53,11 @@ function indexLine(points: number[][], ring = false) {
 
 // A cap smaller than a hemisphere contains the great-circle shortcut
 // between its endpoints. Use it only when the entire cap is offscreen.
-function outside({ center, radius }: Cap, cap: Cap | null) {
-  return cap && radius < Math.SQRT2 && distanceSquared(center, cap.center) > (radius + cap.radius) ** 2
+function outside({ center, radius }: Cap, cap: Cap) {
+  return radius < Math.SQRT2 && distanceSquared(center, cap.center) > (radius + cap.radius) ** 2
 }
 
-function line(stream: Stream, { points, runs, ring }: ReturnType<typeof indexLine>, cap: Cap | null) {
+function line(stream: Stream, { points, runs, ring }: ReturnType<typeof indexLine>, cap: Cap) {
   if (runs.length === 1 && outside(runs[0], cap)) return
   stream.lineStart()
   for (const run of runs) {
@@ -99,7 +78,7 @@ export function indexTerrain(source: PreparedSource) {
   const polygons = land.coordinates.map(polygon => polygon.map(ring => indexLine(ring, true)))
   const lines = borders.coordinates.map(line => indexLine(line))
   return {
-    land(stream: Stream, cap: Cap | null) {
+    land(stream: Stream, cap: Cap) {
       for (const polygon of polygons) {
         const outer = polygon[0].runs
         if (outer.length === 1 && outside(outer[0], cap)) continue
@@ -108,7 +87,7 @@ export function indexTerrain(source: PreparedSource) {
         stream.polygonEnd()
       }
     },
-    borders(stream: Stream, cap: Cap | null) {
+    borders(stream: Stream, cap: Cap) {
       for (const border of lines) line(stream, border, cap)
     },
   }

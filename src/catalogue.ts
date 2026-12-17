@@ -75,15 +75,6 @@ export function span(v: Voyage, mode: Mode): Span | null {
   return v.first_key !== null && v.last_key !== null ? [v.first_key, v.last_key] : null
 }
 
-export function eventMatch(call: Events, p: Period | null) {
-  if (!p) return null
-  const a = overlaps(call.arrival_min, call.arrival_max, p)
-  const d = overlaps(call.departure_min, call.departure_max, p)
-  if ((a && call.arrival_min === call.arrival_max) || (d && call.departure_min === call.departure_max))
-    return 'day'
-  return a || d ? 'range' : null
-}
-
 export function shortName(v: Voyage) {
   const name = v.ship_name?.split(/[;\n]/)[0]
   const start = v.title.split(' — ')[0]

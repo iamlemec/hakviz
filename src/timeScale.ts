@@ -13,19 +13,19 @@ import {
 } from './dates'
 
 // Each level specifies the number of bars, and the calendar units in one bar.
-export const levels: { label: string; count: number; unit: Unit; group?: number }[] = [
-  { label: 'All years', count: Infinity, unit: 'year', group: 10 },
-  { label: '500 years', count: 100, unit: 'year', group: 5 },
-  { label: '100 years', count: 100, unit: 'year' },
-  { label: '50 years', count: 50, unit: 'year' },
-  { label: '20 years', count: 20, unit: 'year' },
-  { label: '10 years', count: 120, unit: 'month' },
-  { label: '5 years', count: 60, unit: 'month' },
-  { label: '2 years', count: 24, unit: 'month' },
-  { label: '1 year', count: 12, unit: 'month' },
-  { label: '90 days', count: 90, unit: 'day' },
-  { label: '30 days', count: 30, unit: 'day' },
-  { label: '14 days', count: 14, unit: 'day' },
+export const levels: { count: number; unit: Unit; group?: number }[] = [
+  { count: Infinity, unit: 'year', group: 10 },
+  { count: 100, unit: 'year', group: 5 },
+  { count: 100, unit: 'year' },
+  { count: 50, unit: 'year' },
+  { count: 20, unit: 'year' },
+  { count: 120, unit: 'month' },
+  { count: 60, unit: 'month' },
+  { count: 24, unit: 'month' },
+  { count: 12, unit: 'month' },
+  { count: 90, unit: 'day' },
+  { count: 30, unit: 'day' },
+  { count: 14, unit: 'day' },
 ]
 
 export function clamp(n: number, lo: number, hi: number) {

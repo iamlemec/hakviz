@@ -10,8 +10,8 @@ extract gives 15 possible matches. Ten have mapped calls. Three have dates
 that bracket the day even under the narrowest reading of their endpoints.
 None has a mapped arrival or departure dated to that day.
 
-The map should make those distinctions visible. Draw the known itinerary of
-each matching voyage. Highlight calls with date evidence in the selection.
+Draw the known itinerary of each matching voyage on the map. Highlight
+arrival and departure dates that overlap the selection in the call list.
 Leave the ship's position between calls unknown.
 
 ## The first screen
@@ -21,15 +21,18 @@ beside it. Show **60 voyages · 35 mapped · 25 without points**. Count each
 `voyage_id` once, including each fleet. A name can recur on different voyages
 and most records have no ship name.
 
-1. Click a year or drag across years. For finer control, enter a year, month
+1. Click a year or drag the handles to set a range. Enter a year, month
    or day, or two inclusive bounds. Keep the map view steady while changing
    dates. Offer **Between endpoints**, **Undated** and a reset to 1590.
 2. List the ship name when available, title, vessel or fleet, evidence span
    and mapped calls out of total calls. Flag partial or conflicting dates.
    Keep unmapped voyages in the list. Distinguish an empty result from
    matches without coordinates.
-3. Focus a row to highlight its itinerary. Select it or a map mark to open the
-   voyage. When marks overlap, offer all matching voyages and their visits.
+3. Focus a row to highlight its itinerary. Select a row, route, call marker
+   or port name to open the voyage. For a shared port, offer all matching
+   voyages and their visits. Highlight all matching routes when the picker
+   opens. Hovering or focusing a row highlights only that voyage until the
+   pointer or focus leaves the list.
    Keep the selection while it still matches. Offer **Fit voyage** explicitly.
 4. Show the original call dates, ordered calls, missing locations, reasons
    for breaks, purpose, outcome and notes. **Sources** opens the voyage
@@ -158,9 +161,11 @@ widest dated search here visits only 1,864 rows and 2,149 points.
 
 Start the timeline at 1500–1599, where 1,655 voyages overlap. Derive the
 full extent from the data (590 BCE–1879 CE in this build). Keep the visible
-window separate from the selected dates. Zoom around the pointer or selection,
-pan by half a window, or fit the selection. Only changing dates or filters
-changes the results.
+window separate from the selected dates. Zoom around the pointer or selection.
+Clicking the timeline or tabbing to it gives it keyboard focus. Left and
+right pan by half a window. Up or plus zooms in, and down or minus zooms
+out. A focused handle uses the arrows to adjust its date. Only changing
+dates or filters changes the results.
 
 `src/timeScale.ts` divides the window into decades, five-year groups,
 years, months or days. Use the calendar in `src/dates.ts` to convert date
@@ -170,7 +175,7 @@ bar and subtract one after its last. A running sum counts each overlapping
 voyage once per bar, even when a bar spans multiple years.
 
 In React, keep the window, view and selected ID together. Derive the list,
-counts and map from one query result. Keep pan and zoom local to each view.
+counts and map from one query result. Keep globe rotation and zoom local to the map.
 Update at most once per animation frame while brushing and write committed
 state to the URL, for example `?from=1590-04-01&to=1590-04-01&voyage=8390`.
 Render the first 50 rows with **Show more**. Keep map results independent of
@@ -182,7 +187,8 @@ handles outside the selected bars so both can be grabbed for a single date.
 Snap each handle to the visible units and preserve the other endpoint's
 precision. Dragging the shaded range moves both dates by the same number of
 visible calendar units. Stop at the window edge without shrinking the range.
-Dragging changes the selection without rebuilding the bars.
+Drag outside the shaded range to pan the bars and ticks without changing
+the selected dates. A click on any bar selects its interval.
 
 ### Gum map layers
 
@@ -192,20 +198,16 @@ locating calls and fitting voyages. Stream the geography through a copy
 with `clipExtent` set to the padded viewport in map coordinates. Build
 immutable Gum fragments with `draw_path` and `Points`.
 
-Open in **Isometric** on one orthographic globe facing 45° W and about
-35.26° N. Keep north up. Horizontal drags change longitude at the same
-rate anywhere on the globe. Vertical drags change latitude and stop at
+Use a single orthographic globe with an initial isometric view facing
+45° W and about 35.26° N. Keep north up. Horizontal drags change longitude
+at the same rate anywhere on the globe. Vertical drags change latitude and stop at
 the poles. Apply the same rotation and 90° clipping to the land, grid,
 calls, labels and legs. Keep the globe centered and stop zooming out at
 the full disc. On wheel zoom, rotate the globe to keep the place under
 the pointer fixed until it reaches a pole or the horizon. Zoom around
-the center for buttons, keyboard controls and scrolling outside the disc.
+the center for pinch gestures, keyboard controls and scrolling outside the disc.
 **Fit voyage** turns toward the calls. A route around the world can extend
 beyond the visible hemisphere. Selecting a call brings it to the center.
-The flat options are Equal Earth, Natural Earth, Equirectangular and Mercator.
-Changing projection replaces the projected geometry and route cache together.
-On flat maps, limit normal zoom to fill the pane and constrain panning to
-the projected extent. **View world** and **Fit voyage** may zoom out farther.
 
 1. **Geography.** Draw the ocean and longitude/latitude grid first. Use
    the merged land and shared country borders from the same [Natural Earth
@@ -214,42 +216,47 @@ the projected extent. **View world** and **Fit voyage** may zoom out farther.
    Divide stroke widths by the camera scale so lines stay thin at every zoom.
    Use `countries-110m.json` for overview maps and switch to
    `countries-50m.json` at 14.5 CSS pixels per degree. Measure at the center
-   of the globe or across the equator on flat maps. Dragging, scrolling
-   and releasing the pointer all use the same scale rule.
+   of the globe. Dragging, scrolling and releasing the pointer all use the
+   same scale rule.
    Modern countries provide geographic context. Place names on wide
-   stretches of land, giving routes, calls and ports priority.
+   stretches of land where call markers and port names leave room.
 
    In [terrain.ts](../src/terrain.ts), index islands and short runs of
    continental coastlines and borders on the unit sphere. Skip distant
    islands as whole rings to preserve winding. Retain the endpoints of
    offscreen runs so a polygon can still enclose the viewport. Clip the
    result 16 pixels beyond the globe’s viewport to hide closing edges.
-   Flat maps keep 96 pixels of padding to reuse the layer for short pans.
 
 2. **Voyages.** Stream each call and each nonzero leg without a break
    through Gum’s fitted projection in `[lon, lat]` order. Keep separate
    subpaths at the horizon so hits never cross an invisible section.
-   Use `clip_angle: null` for flat maps to split crossings at the antimeridian.
-   Cache each voyage’s projected legs until the projection or rotation
-   changes. Clip segments to the viewport with a 16-pixel margin before
+   Cache each voyage’s projected legs until the globe rotates.
+   Clip segments to the viewport with a 16-pixel margin before
    drawing and hit testing. Preserve dash spacing across hidden sections.
    Add calls with `Points` grouped by style, including isolated visits.
 
 Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 for adapted locations and keep each `location_source` available.
 
-- Use dashed links if either end is approximate. Label links **Call order**.
-- Use hollow circles for areas and solid dots for sites. Ring matching
-  events with a solid line for a single reported day or a dashed line for
-  a date range. All 2,875 mapped calls in this build are approximate. Only
+- Link calls in order. Use dashed links if either end is approximate.
+- Use hollow circles for areas and solid dots for sites.
+  All 2,875 mapped calls in this build are approximate. Only
   23 of 938 legs have single-day departure and arrival readings in order.
   Avoid moving ship markers or inferred tracks.
 - Draw routes and calls in gray. Hovering a route, port or list entry
-  highlights matching voyages in rust with thicker strokes and bold names.
+  highlights matching voyages in rust with thicker map strokes. Use color
+  alone to highlight port names. Keep list titles at the same weight.
   Give keyboard focus the same effect. Keep the selected voyage highlighted
-  with numbered calls while the user explores others.
+  with numbered calls except while previewing another voyage in the picker.
 - Group coincident points for display, retaining every voyage ID and call
-  number. Offer zoom buttons, a reset and a text equivalent in the list.
+  number. Keep a text equivalent in the list. Support the arrow keys for
+  rotation and the plus and minus keys for zoom.
+- Consider every visible port at every zoom, including the full globe.
+  Give the priority ports in [Map.tsx](../src/Map.tsx) first choice of space.
+  Draw names over route lines and reserve room for grouped call numbers.
+- Choose the first of eight Gum anchors that clears the globe edge,
+  viewport, markers and other names. Keep that anchor until the zoom
+  changes. Hide a name if its position becomes crowded.
 
 ### GPU rendering and input
 
@@ -266,7 +273,7 @@ and show the same fragments with `<GumFragment>` until the first GPU draw.
 - Compose cached fragments with `make_fragment` and `place_fragment`.
   Use `renderer.render(fragment)` for changed layers. Keep projection and
   date filtering on the CPU. Batch gestures into one update per animation
-  frame. Apply the same pan and zoom transform to both layers and labels.
+  frame. Apply the same rotation and zoom to both layers and labels.
 - React handles pointer capture, wheel and pinch on the map container.
   Invert the view transform for hit testing against projected calls and
   clipped leg segments. Keep a screen-sized hit tolerance. Put live labels,
@@ -297,7 +304,7 @@ These are reference counts for this build, never constants in the app.
    of 8930, repeated visits on 67 and the Pacific crossing on 8364.
 3. Try a keyboard-only search, a shared link, a phone layout and a failed
    detail fetch. Scrub dates with the network disabled after loading.
-4. Compare the GPU and SVG views after pan, zoom and resize. Force context
+4. Compare the GPU and SVG views after rotation, zoom and resize. Force context
    loss and verify the selection, labels, hit targets and keyboard controls
    survive. Check `renderer.info.renderer` for the actual WebGL driver.
 5. Measure cold Wasm startup separately from query, layout and drawing.

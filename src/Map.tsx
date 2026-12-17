@@ -1,26 +1,24 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Globe2, Map as MapIcon, Minus, Plus, RotateCcw, X } from 'lucide-react'
-import { type Voyage, type Visit, shortName, eventMatch } from './catalogue'
-import type { Period } from './dates'
+import { resolve_alignment, type Anchor } from '@gum-jsx/core'
+import { type Voyage, type Visit, shortName } from './catalogue'
 import { Layer } from './Layer'
 import { countryLabels } from './countries'
-import { face, home, rotate, zoomAt } from './globe'
+import { face, rotate, zoomAt } from './globe'
 import {
   createChart,
-  projections,
   foreground,
+  globeRadius,
   pick,
   screen,
   type XY,
   type Camera,
   type Chart,
-  type Projection,
+  type Marker,
 } from './mapScene'
 
 type Size = { width: number; height: number }
 type Props = {
   rows: Voyage[]
-  period: Period | null
   focus: ReadonlySet<Voyage>
   highlight: (voyages?: Voyage[]) => void
   selected?: Voyage
@@ -29,91 +27,22 @@ type Props = {
 }
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 const distance = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1])
-function center(size: Size, [x, y]: XY, scale: number): Camera {
-  return { x: size.width / 2 - x * scale, y: size.height / 2 - y * scale, scale }
-}
-// The globe can zoom out to a full disc. Flat maps normally fill the pane.
-function limits(size: Size, chart: Chart) {
-  const x = size.width / chart.width,
-    y = size.height / chart.height
-  const world = Math.min(x, y)
-  if (chart.name === 'isometric') return { world: world * 0.96, floor: world * 0.96 }
-  return { world, floor: Math.max(x, y) }
+function worldScale(size: Size) {
+  return (Math.min(size.width, size.height) * 0.96) / (2 * globeRadius)
 }
 
-function bounded(size: Size, chart: Chart, { x, y, scale }: Camera): Camera {
-  if (chart.name === 'isometric') return center(size, [chart.width / 2, chart.height / 2], scale)
-  const axis = (offset: number, spare: number) => (spare >= 0 ? spare / 2 : clamp(offset, spare, 0))
-  return {
-    x: axis(x, size.width - chart.width * scale),
-    y: axis(y, size.height - chart.height * scale),
-    scale,
-  }
+function center(size: Size, scale = worldScale(size)): Camera {
+  const radius = globeRadius * scale
+  return { x: size.width / 2 - radius, y: size.height / 2 - radius, scale }
 }
 
-function overview(size: Size, chart: Chart) {
-  return center(size, [chart.width / 2, chart.height / 2], limits(size, chart).world)
-}
-
-function initial(size: Size, chart: Chart) {
-  if (chart.name === 'isometric') return overview(size, chart)
-  const scale = Math.max(
-    limits(size, chart).floor,
-    size.height / 642,
-    Math.min(size.width / 790, size.height / 400),
-  )
-  const view = center(size, chart.project(-42, 28)!, scale)
-  view.y = Math.min(view.y, -size.height * 0.08)
-  return bounded(size, chart, view)
-}
 function fit(size: Size, chart: Chart, points: Visit[]) {
   const xy = points.map(p => chart.project(p.lon, p.lat)).filter(p => p !== null)
-  if (!xy.length) return overview(size, chart)
-  const xs = xy.map(p => p[0]),
-    ys = xy.map(p => p[1])
-  const x0 = Math.min(...xs),
-    x1 = Math.max(...xs),
-    y0 = Math.min(...ys),
-    y1 = Math.max(...ys)
-  const globe = chart.name === 'isometric'
-  const width = globe ? Math.max(chart.width - 2 * x0, 2 * x1 - chart.width) : x1 - x0
-  const height = globe ? Math.max(chart.height - 2 * y0, 2 * y1 - chart.height) : y1 - y0
-  const scale = clamp(
-    Math.min((size.width - 110) / Math.max(1, width), (size.height - 132) / Math.max(1, height)),
-    limits(size, chart).world,
-    7,
-  )
-  return bounded(size, chart, center(size, [(x1 + x0) / 2, (y1 + y0) / 2], scale))
-}
-
-function Compass() {
-  return (
-    <svg viewBox="-55 -62 110 119" className="compass" aria-hidden="true">
-      <g stroke="currentColor" fill="none">
-        <circle r="32" strokeWidth=".7" />
-        <circle r="29" strokeWidth=".5" />
-        {Array.from({ length: 48 }, (_, i) => (
-          <path key={i} transform={`rotate(${i * 7.5})`} strokeWidth=".6" d="M0 -29V-32" />
-        ))}
-        {Array.from({ length: 8 }, (_, i) => (
-          <g key={i} transform={`rotate(${i * 45 + 22.5})`}>
-            <path d="M0 -27L-2 0H2Z" strokeWidth=".7" />
-          </g>
-        ))}
-        {[45, 135, 225, 315, 0, 90, 180, 270].map(n => (
-          <g key={n} transform={`rotate(${n}) scale(${n % 90 ? 0.69 : 1})`}>
-            <path d="M0 -44L-6 -6L0 0L6 -6Z" strokeWidth=".9" fill="#f6ebce" />
-            <path d="M0 -44L-6 -6L0 0Z" fill="currentColor" />
-          </g>
-        ))}
-        <circle r="4" fill="#f6ebce" />
-        <circle r="1.6" fill="currentColor" />
-      </g>
-      <text textAnchor="middle" y="-47" fill="currentColor" fontSize="14">
-        N
-      </text>
-    </svg>
-  )
+  if (!xy.length) return center(size)
+  const width = Math.max(1, ...xy.map(([x]) => 2 * Math.abs(x - globeRadius)))
+  const height = Math.max(1, ...xy.map(([, y]) => 2 * Math.abs(y - globeRadius)))
+  const scale = clamp(Math.min((size.width - 110) / width, (size.height - 132) / height), worldScale(size), 7)
+  return center(size, scale)
 }
 
 const regions: [string, number, number, boolean?][] = [
@@ -130,7 +59,7 @@ const regions: [string, number, number, boolean?][] = [
   ['Pacific Ocean', 157, 20, true],
   ['Caribbean Sea', -75, 13, true],
 ]
-const ports = [
+const priorityPorts = [
   'Plymouth',
   'Lisbon',
   'Agadir roadstead',
@@ -145,46 +74,92 @@ const ports = [
   'Puerto Deseado',
   'A Coruña',
 ]
-const portRank = (name: string) => (ports.includes(name) ? ports.indexOf(name) : ports.length)
-
-// A route may run straight through an otherwise empty label rectangle.
-function crosses([x, y]: XY, half: number, [a, b]: XY, [c, d]: XY) {
-  if (
-    Math.abs((a + c) / 2 - x) > half + Math.abs(c - a) / 2 ||
-    Math.abs((b + d) / 2 - y) > 10 + Math.abs(d - b) / 2
-  )
-    return false
-  return Math.abs((c - a) * (y - b) - (d - b) * (x - a)) <= half * Math.abs(d - b) + 10 * Math.abs(c - a)
+function portRank(name: string) {
+  const rank = priorityPorts.indexOf(name)
+  return rank < 0 ? priorityPorts.length : rank
 }
+
+// Resolve Gum's anchors as percentages of the live label's own box.
+const anchors: Anchor[] = [
+  ['start', 'center'],
+  ['end', 'center'],
+  ['center', 'end'],
+  ['center', 'start'],
+  ['start', 'end'],
+  ['end', 'end'],
+  ['start', 'start'],
+  ['end', 'start'],
+]
+const portPositions = anchors.map(anchor => {
+  const align = resolve_alignment(anchor)
+  const x = Number(align.x)
+  const y = Number(align.y)
+  return {
+    dx: 1 - 2 * x,
+    dy: 1 - 2 * y,
+    transform: `translate(${-100 * x}%, ${-100 * y}%)`,
+  }
+})
+
+type PortPosition = (typeof portPositions)[number]
+type Label = { name: string; at: XY; half: number }
+
+// Account for possible grouped numbers before any voyage is selected.
+function groupCalls(dots: Marker[]) {
+  const groups = new Map<Voyage, { at: XY; nums: number[] }[]>()
+  const clearance = new Map<XY, number>()
+  for (const { at, hits } of dots) {
+    for (const { voyage, point } of hits) {
+      let calls = groups.get(voyage)
+      if (!calls) {
+        calls = []
+        groups.set(voyage, calls)
+      }
+      const group = calls.find(n => distance(n.at, at) < 23)
+      if (group) {
+        group.nums.push(point.call_no)
+        // Long lists of call numbers need more room than a two-call badge.
+        const half = 5 + group.nums.join('·').length * 3
+        clearance.set(group.at, Math.max(clearance.get(group.at) ?? 20, half))
+      } else calls.push({ at, nums: [point.call_no] })
+    }
+  }
+  return { groups, clearance }
+}
+
 type Pick = ReturnType<typeof pick> & { at: XY }
-export function AtlasMap({ rows, period, selected, focus, highlight, select, locate }: Props) {
+export function AtlasMap({ rows, selected, focus, highlight, select, locate }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ width: 0, height: 0, ratio: 1 })
-  const [chart, setChart] = useState(() => createChart('isometric'))
-  const globe = chart.name === 'isometric'
+  const [chart, setChart] = useState(() => createChart())
   const [camera, move] = useState<Camera | null>(null)
-  const [popup, show] = useState<Pick | null>(null)
-  const [tip, setTip] = useState<Pick | null>(null)
+  const [picker, setPicker] = useState<{ hit: Pick; open: boolean; preview?: Voyage } | null>(null)
+  const popup = picker?.open ? picker : null
   const pointers = useRef(new Map<number, XY>())
-  const start = useRef<XY | null>(null)
+  const start = useRef<{ at: XY; voyage?: Voyage } | null>(null)
   const frame = useRef(0)
   const pendingChart = useRef<Chart | null>(null)
   const last = useRef<Camera | null>(null)
-  const cam = useMemo(() => camera ?? initial(size, chart), [camera, size, chart])
+  const cam = useMemo(() => camera ?? center(size), [camera, size])
   const map = useMemo(
     () => (size.width && size.height ? chart.background(size, cam) : null),
     [chart, cam, size],
   )
-  const scene = useMemo(
-    () => (map ? foreground(chart, size, cam, rows, period, focus) : null),
-    [map, chart, size, cam, rows, period, focus],
-  )
-  const { world, floor } = limits(size, chart)
-  function hint(hit: Pick | null) {
-    setTip(hit)
-    highlight(hit?.voyages)
+  const scene = useMemo(() => {
+    if (!map) return null
+    let active = focus
+    if (popup) active = new Set(popup.preview ? [popup.preview] : [...focus, ...popup.hit.voyages])
+    return foreground(chart, size, cam, rows, active)
+  }, [map, chart, size, cam, rows, focus, popup])
+  function preview(voyage?: Voyage) {
+    setPicker(prev => prev?.open ? { ...prev, preview: voyage } : prev)
+    highlight(voyage ? [voyage] : undefined)
   }
-  function commit(next: Camera | null, view?: Chart) {
+  function dismiss() {
+    setPicker(null)
+    highlight()
+  }
+  function commit(next: Camera, view?: Chart) {
     last.current = next
     if (view) pendingChart.current = view
     cancelAnimationFrame(frame.current)
@@ -193,46 +168,22 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
       if (pendingChart.current) setChart(pendingChart.current)
       pendingChart.current = null
       move(next)
-      show(null)
-      hint(null)
+      dismiss()
     })
-  }
-  function changeProjection(name: Projection) {
-    const c = last.current
-    const point = c && chart.invert([(size.width / 2 - c.x) / c.scale, (size.height / 2 - c.y) / c.scale])
-    const next = createChart(name, name === 'isometric' && point ? [-point[0], -point[1]] : home)
-    let target: Camera | null = null
-    if (c && c.scale <= world + 1e-6) target = overview(size, next)
-    else if (c && point) {
-      const at = next.project(...point)
-      if (at) target = bounded(size, next, center(size, at, Math.max(c.scale, limits(size, next).floor)))
-    }
-    commit(target, next)
-  }
-  function fitCalls(points: Visit[]) {
-    const next = globe ? createChart('isometric', face(points)) : chart
-    commit(fit(size, next, points), next)
   }
   function turn(delta: XY) {
     const c = last.current ?? cam
     const current = (pendingChart.current ?? chart).rotation
-    commit(c, createChart('isometric', rotate(current, delta, (chart.width * c.scale) / 2)))
+    commit(c, createChart(rotate(current, delta, globeRadius * c.scale)))
   }
-  function zoom(factor: number, at: XY = [size.width / 2, size.height / 2], delta: XY = [0, 0]) {
+  function zoom(factor: number, at: XY = [size.width / 2, size.height / 2]) {
     const c = last.current ?? cam
-    const scale = clamp(c.scale * factor, Math.min(c.scale, floor), 18)
-    if (scale === c.scale && !delta[0] && !delta[1]) return
-    if (globe) {
-      const next = center(size, [chart.width / 2, chart.height / 2], scale)
-      const offset: XY = [at[0] - size.width / 2, at[1] - size.height / 2]
-      const current = (pendingChart.current ?? chart).rotation
-      const rotation = zoomAt(current, offset, (chart.width * c.scale) / 2, (chart.width * scale) / 2)
-      return commit(next, rotation === current ? undefined : createChart('isometric', rotation))
-    }
-    const k = scale / c.scale
-    const x = at[0] - (at[0] - c.x) * k + delta[0],
-      y = at[1] - (at[1] - c.y) * k + delta[1]
-    commit(bounded(size, chart, { x, y, scale }))
+    const scale = clamp(c.scale * factor, worldScale(size), 18)
+    if (scale === c.scale) return
+    const offset: XY = [at[0] - size.width / 2, at[1] - size.height / 2]
+    const current = (pendingChart.current ?? chart).rotation
+    const rotation = zoomAt(current, offset, globeRadius * c.scale, globeRadius * scale)
+    commit(center(size, scale), rotation === current ? undefined : createChart(rotation))
   }
   useLayoutEffect(() => {
     const el = host.current!
@@ -243,14 +194,11 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
       if (last.current && previous.width && previous.height) {
         const c = last.current
         const next = { width: w, height: h }
-        const old = limits(previous, chart)
-        const bounds = limits(next, chart)
         const scale =
-          c.scale <= old.world + 1e-6 || c.scale < old.floor
-            ? (c.scale * bounds.world) / old.world
-            : Math.max(bounds.floor, c.scale * Math.min(w / previous.width, h / previous.height))
-        const target: XY = [(previous.width / 2 - c.x) / c.scale, (previous.height / 2 - c.y) / c.scale]
-        commit(bounded(next, chart, center(next, target, Math.min(18, scale))))
+          c.scale <= worldScale(previous) + 1e-6
+            ? worldScale(next)
+            : c.scale * Math.min(w / previous.width, h / previous.height)
+        commit(center(next, clamp(scale, worldScale(next), 18)))
       }
       previous = { width: w, height: h }
       resize({ ...previous, ratio: window.devicePixelRatio || 1 })
@@ -264,7 +212,7 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
       window.removeEventListener('resize', measure)
       cancelAnimationFrame(frame.current)
     }
-  }, [chart.name])
+  }, [])
   useEffect(() => {
     const el = host.current!
     function wheel(e: WheelEvent) {
@@ -276,12 +224,13 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
     return () => el.removeEventListener('wheel', wheel)
   })
   useEffect(() => {
-    show(null)
-    setTip(null)
+    setPicker(null)
   }, [rows, selected])
   useEffect(() => {
     if (locate?.voyage.route.length && size.width) {
-      fitCalls(locate.point ? [locate.point] : locate.voyage.route)
+      const points = locate.point ? [locate.point] : locate.voyage.route
+      const next = createChart(face(points))
+      commit(fit(size, next, points), next)
       if (window.matchMedia('(max-width:840px)').matches) host.current?.scrollIntoView({ block: 'start' })
     }
   }, [locate])
@@ -290,16 +239,42 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
     const rect = host.current!.getBoundingClientRect()
     return [e.clientX - rect.left, e.clientY - rect.top]
   }
-  function hit(at: XY, tolerance: number) {
+  function hit(e: React.PointerEvent, at: XY) {
     if (!scene) return null
-    const result = pick(scene, at, tolerance)
+    const index = (e.target as HTMLElement).dataset.marker
+    const marker = index === undefined ? undefined : scene.dots[Number(index)]
+    const result = pick(scene, at, e.pointerType === 'touch' ? 17 : 10, marker)
     return result.voyages.length ? { ...result, at } : null
+  }
+  function press(e: React.PointerEvent) {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const at = local(e)
+    pointers.current.set(e.pointerId, at)
+    if (pointers.current.size > 1) {
+      start.current = null
+      dismiss()
+      return
+    }
+    const result = hit(e, at)
+    // Expand the preview now, but wait for release to select a single voyage.
+    if (result && result.voyages.length > 1) {
+      start.current = { at }
+      setPicker({ hit: result, open: true })
+    } else {
+      start.current = { at, voyage: result?.voyages[0] }
+      setPicker(null)
+    }
   }
   function drag(e: React.PointerEvent) {
     const at = local(e),
       held = pointers.current
     if (!held.has(e.pointerId)) {
-      if (!popup && e.pointerType !== 'touch') hint(hit(at, 10))
+      if (!popup && e.pointerType !== 'touch') {
+        const result = hit(e, at)
+        setPicker(result && { hit: result, open: false })
+        highlight(result?.voyages)
+      }
       return
     }
     const prev = held.get(e.pointerId)!
@@ -307,52 +282,80 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
     const second = [...held].find(([key]) => key !== e.pointerId)?.[1]
     if (second) {
       start.current = null
-      zoom(distance(second, at) / (distance(second, prev) || 1), globe ? undefined : second)
+      zoom(distance(second, at) / (distance(second, prev) || 1))
     } else {
-      if (start.current && distance(at, start.current) < 4) return
-      const origin = start.current ?? prev
+      if (start.current && distance(at, start.current.at) < 4) return
+      const origin = start.current?.at ?? prev
       start.current = null
-      const delta: XY = [at[0] - origin[0], at[1] - origin[1]]
-      if (globe) turn(delta)
-      else zoom(1, origin, delta)
+      turn([at[0] - origin[0], at[1] - origin[1]])
     }
   }
   function release(e: React.PointerEvent) {
     pointers.current.delete(e.pointerId)
-    if (!start.current || distance(local(e), start.current) > 5) return
+    const origin = start.current
     start.current = null
-    const result = hit(local(e), e.pointerType === 'touch' ? 17 : 10)
-    hint(null)
-    if (result?.voyages.length === 1) {
-      show(null)
-      select(result.voyages[0].voyage_id)
-    } else show(result)
+    if (!origin || distance(local(e), origin.at) > 5) {
+      dismiss()
+      return
+    }
+    highlight()
+    if (origin.voyage) select(origin.voyage.voyage_id)
   }
 
-  const labels = useMemo(() => {
-    const labels: { name: string; at: XY; kind: string; half: number }[] = []
-    const radius = (chart.width * cam.scale) / 2
+  // Keep each port on the same side of its dot until the zoom changes.
+  const anchorsAtZoom = useMemo(() => new Map<string, PortPosition>(), [cam.scale])
+  const { labels, placements, groups } = useMemo(() => {
+    const labels: React.ReactNode[] = []
+    const occupied: Label[] = []
+    const placements = new Map<XY, { key: string; position: PortPosition }>()
+    const radius = globeRadius * cam.scale
     const pixelsPerDegree = chart.pixelsPerDegree(cam.scale)
-    function label(name: string, at: XY, kind: string, half: number) {
+    const dots = scene?.dots ?? []
+    const { groups, clearance } = groupCalls(dots)
+    function label(item: Label, kind: string, style?: React.CSSProperties, index?: number) {
+      const { name, at, half } = item
       const [x, y] = at
-      if (globe) {
-        const dx = Math.abs(x - size.width / 2) + half
-        const dy = Math.abs(y - size.height / 2) + 9
-        if (Math.hypot(dx, dy) > radius || labels.some(l => l.name === name)) return
-      }
-      if (x < half + 8 || y < 16 || x > size.width - half - 8 || y > size.height - 40) return
+      const dx = Math.abs(x - size.width / 2) + half
+      const dy = Math.abs(y - size.height / 2) + 9
+      if (Math.hypot(dx, dy) > radius || occupied.some(l => l.name === name)) return
+      if (x < half + 8 || y < 16 || x > size.width - half - 8 || y > size.height - 16) return
+      if (occupied.some(l => Math.abs(x - l.at[0]) < half + l.half + 5 && Math.abs(y - l.at[1]) < 22)) return
       if (
-        (x - half < 68 && y < 175) ||
-        (x + half > size.width - 188 && y < 68) ||
-        (x + half > size.width - 110 && y > size.height - 143) ||
-        (x - half < 340 && y > size.height - 79)
+        dots.some(
+          (d, i) =>
+            i !== index && Math.abs(d.at[1] - y) < 17 && Math.abs(d.at[0] - x) < half + (clearance.get(d.at) ?? 11),
+        )
       )
         return
-      if (scene?.segments.some(s => crosses(at, half, s.from, s.to))) return
-      const gap = kind === 'country' ? 13 : 5
-      if (labels.some(l => Math.abs(x - l.at[0]) < half + l.half + gap && Math.abs(y - l.at[1]) < 27)) return
-      labels.push({ name, at, kind, half })
+      occupied.push(item)
+      labels.push(
+        <span key={name} className={'place ' + kind} style={style ?? { left: x, top: y }} data-marker={index}>
+          {name}
+        </span>,
+      )
       return true
+    }
+    // Try every visible port, including at full globe. The order breaks ties in crowded areas.
+    const candidates = dots
+      .map((dot, index) => ({ index, rank: portRank(dot.hits[0].point.name) }))
+      .sort((a, b) => a.rank - b.rank)
+    for (const { index } of candidates) {
+      const marker = dots[index]
+      const { name, lon, lat } = marker.hits[0].point
+      const key = lon + ',' + lat
+      const fixed = anchorsAtZoom.get(key)
+      const half = name.length * 3.35 + 3
+      for (const position of fixed ? [fixed] : portPositions) {
+        const { dx, dy, transform } = position
+        const left = marker.at[0] + dx * (dy ? 10 : 13)
+        const top = marker.at[1] + dy * (dx ? 10 : 14)
+        const at: XY = [left + dx * half, top + dy * 7]
+        const kind = marker.active ? 'port active' : 'port'
+        if (label({ name, at, half }, kind, { left, top, transform }, index)) {
+          placements.set(marker.at, { key, position })
+          break
+        }
+      }
     }
     for (const [name, lon, lat, water] of regions) {
       if (!water && pixelsPerDegree > 6) continue
@@ -362,54 +365,14 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
       if (!projected) continue
       const at = screen(projected, cam)
       if (name === 'North Atlantic Ocean' && size.width < 570) at[1] += 40
-      if (scene?.dots.some(d => Math.abs(at[0] - d.at[0]) < name.length * 6 && Math.abs(at[1] - d.at[1]) < 20))
-        continue
       const half = name.length * (size.width < 570 ? 5 : water ? 6 : 8)
-      if (globe) {
-        const dy = Math.abs(at[1] - size.height / 2) + 9
-        const width = Math.sqrt(Math.max(0, radius * radius - dy * dy)) - half - 4
-        if (width <= 0 || Math.abs(at[0] - size.width / 2) > width + 30) continue
-        at[0] = clamp(at[0], size.width / 2 - width, size.width / 2 + width)
-      }
-      label(name, at, water ? 'ocean' : 'continent', half)
+      const dy = Math.abs(at[1] - size.height / 2) + 9
+      const width = Math.sqrt(Math.max(0, radius * radius - dy * dy)) - half - 4
+      if (width <= 0 || Math.abs(at[0] - size.width / 2) > width + 30) continue
+      at[0] = clamp(at[0], size.width / 2 - width, size.width / 2 + width)
+      label({ name, at, half }, water ? 'ocean' : 'continent')
     }
-    if (scene && cam.scale > 0.52) {
-      const candidates = scene.dots
-        .map(m => ({
-          m,
-          name: (m.hits.find(h => h.voyage === selected) ?? m.hits.find(h => focus.has(h.voyage)) ?? m.hits[0])
-            .point.name,
-        }))
-        .sort((a, b) => Number(b.m.active) - Number(a.m.active) || portRank(a.name) - portRank(b.name))
-      for (const { m, name } of candidates) {
-        if (cam.scale < 1.7 && !ports.includes(name) && !m.active) continue
-        const [x, y] = m.at,
-          half = name.length * 3.35 + 3
-        for (const [dx, dy] of [
-          [1, 0],
-          [-1, 0],
-          [0, -1],
-          [0, 1],
-          [1, -1],
-          [-1, -1],
-          [1, 1],
-          [-1, 1],
-        ]) {
-          const at: XY = [x + dx * (half + (m.active ? 15 : 10)), y + dy * (m.active ? 24 : 19)]
-          if (
-            scene.dots.some(
-              d =>
-                Math.abs(d.at[0] - at[0]) < half + (d.active ? 13 : 7) &&
-                Math.abs(d.at[1] - at[1]) < (d.active ? 19 : 15),
-            )
-          )
-            continue
-          if (label(name, at, m.active ? 'port active' : 'port', half)) break
-        }
-      }
-    }
-    // Leave routes, ports and numbered calls clear. Larger countries get
-    // first choice of the remaining space, with smaller ones added on zoom.
+    // Give larger countries first choice of the remaining space.
     for (const { name, positions, size: extent } of countryLabels) {
       if (extent * pixelsPerDegree < 38) break
       const half = name.length * 4.4 + 2
@@ -422,29 +385,16 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
         const west = chart.project(lon - span / 2, lat)
         const east = chart.project(lon + span / 2, lat)
         if (!west || !east || (east[0] - west[0]) * cam.scale < half * 1.5) continue
-        if (scene?.dots.some(d => Math.abs(at[0] - d.at[0]) < half + 13 && Math.abs(at[1] - d.at[1]) < 20))
-          continue
-        if (label(name, at, 'country', half)) break
+        if (label({ name, at, half }, 'country')) break
       }
     }
-    return labels
-  }, [size, scene, cam, selected, focus, chart])
-  const numbers: { at: XY; nums: number[]; event: string }[] = []
-  if (selected && scene)
-    for (const { at, hits } of scene.dots) {
-      const visits = hits.filter(hit => hit.voyage === selected)
-      if (!visits.length) continue
-      let group = numbers.find(n => distance(n.at, at) < 23)
-      if (!group) {
-        group = { at, nums: [], event: '' }
-        numbers.push(group)
-      }
-      for (const { point } of visits) {
-        group.nums.push(point.call_no)
-        const match = eventMatch(point, period)
-        if (match === 'day' || (!group.event && match)) group.event = match
-      }
-    }
+    return { labels, placements, groups }
+  }, [size, scene, cam, chart, anchorsAtZoom])
+  useLayoutEffect(() => {
+    for (const { key, position } of placements.values()) anchorsAtZoom.set(key, position)
+  }, [anchorsAtZoom, placements])
+
+  const numbers = selected && (!popup?.preview || popup.preview === selected) ? groups.get(selected) ?? [] : []
   return (
     <section className="atlas" aria-label="Voyage map">
       <div
@@ -452,8 +402,8 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
         ref={host}
         tabIndex={0}
         role="region"
-        aria-label={(globe ? 'Rotate the globe' : 'Pan') + ' with arrow keys and zoom with plus or minus'}
-        style={{ cursor: tip ? 'pointer' : undefined }}
+        aria-label="Rotate the globe with arrow keys and zoom with plus or minus"
+        style={{ cursor: picker && !picker.open ? 'pointer' : undefined }}
         onKeyDown={e => {
           const keys: Record<string, XY> = {
             ArrowUp: [0, 50],
@@ -463,119 +413,44 @@ export function AtlasMap({ rows, period, selected, focus, highlight, select, loc
           }
           if (keys[e.key]) {
             e.preventDefault()
-            if (globe) turn(keys[e.key])
-            else zoom(1, [0, 0], keys[e.key])
+            turn(keys[e.key])
           }
           if (e.key === '+' || e.key === '=') zoom(1.4)
           if (e.key === '-') zoom(1 / 1.4)
-          if (e.key === 'Escape') show(null)
+          if (e.key === 'Escape') dismiss()
         }}
-        onPointerDown={e => {
-          if (e.button !== 0) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          const at = local(e)
-          pointers.current.set(e.pointerId, at)
-          start.current = pointers.current.size === 1 ? at : null
-          hint(null)
-          show(null)
-        }}
+        onPointerDown={press}
         onPointerMove={drag}
         onPointerUp={release}
         onLostPointerCapture={e => {
           if (!pointers.current.delete(e.pointerId)) return
           start.current = null
+          dismiss()
         }}
-        onPointerLeave={() => hint(null)}
+        onPointerLeave={() => {
+          if (!popup) dismiss()
+        }}
       >
         {map && scene && (
           <>
             <Layer fragment={map} ratio={size.ratio} />
             <div className="paper" />
-            {labels.map(({ at, name, kind }, i) => (
-              <span key={i} className={'place ' + kind} style={{ left: at[0], top: at[1] }}>
-                {name}
-              </span>
-            ))}
             <Layer fragment={scene.fragment} ratio={size.ratio} />
-            {numbers.map(({ at, nums, event }, i) => (
-              <span key={i} className={'number ' + event} style={{ left: at[0], top: at[1] }}>
-                {nums.join('·')}
-              </span>
-            ))}
+            {labels}
+            {numbers.map(({ at, nums }, i) => {
+              // Let a wide group grow away from the fixed label.
+              const side = placements.get(at)?.position.dx ?? 0
+              const justifyContent = side > 0 ? 'end' : side < 0 ? 'start' : 'center'
+              return (
+                <span key={i} className="call-marker" style={{ left: at[0], top: at[1], justifyContent }}>
+                  <span className="number">{nums.join('·')}</span>
+                </span>
+              )
+            })}
           </>
         )}
       </div>
-      <Compass />
-      <label className="projection">
-        <MapIcon size={16} />
-        <select
-          aria-label="Map projection"
-          value={chart.name}
-          onChange={e => changeProjection(e.target.value as Projection)}
-        >
-          {Object.entries(projections).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <ChevronDown size={14} />
-      </label>
-      {scene && !scene.dots.length && rows.some(v => v.route.length) && (
-        <button className="find-calls" onClick={() => fitCalls(rows.flatMap(v => v.route))}>
-          Show mapped calls
-        </button>
-      )}
-      <div className="map-tools">
-        <button title="Zoom in" aria-label="Zoom in" disabled={cam.scale >= 18} onClick={() => zoom(1.45)}>
-          <Plus />
-        </button>
-        <button
-          title="Zoom out"
-          aria-label="Zoom out"
-          disabled={cam.scale <= floor + 1e-6}
-          onClick={() => zoom(1 / 1.45)}
-        >
-          <Minus />
-        </button>
-        <button title="View world" aria-label="View world" onClick={() => commit(overview(size, chart))}>
-          <Globe2 />
-        </button>
-        <button
-          title="Reset map"
-          aria-label="Reset map"
-          onClick={() => commit(null, globe ? createChart('isometric') : undefined)}
-        >
-          <RotateCcw />
-        </button>
-      </div>
-      <div className="legend">
-        <span>
-          <i className="dot" />
-          Mapped call
-        </span>
-        <span>
-          <i className="ring" />
-          Dated call
-        </span>
-        <span>
-          <i className="dash" />
-          Call order
-        </span>
-      </div>
-      {(popup || tip) && (
-        <Picker
-          hit={(popup || tip)!}
-          select={select}
-          highlight={highlight}
-          close={() => {
-            show(null)
-            highlight()
-          }}
-          open={!!popup}
-          size={size}
-        />
-      )}
+      {picker && <Picker {...picker} select={select} onPreview={preview} close={dismiss} size={size} />}
     </section>
   )
 }
@@ -585,14 +460,14 @@ function Picker({
   open,
   size,
   select,
-  highlight,
+  onPreview,
   close,
 }: {
   hit: Pick
   open: boolean
   size: Size
   select: Props['select']
-  highlight: Props['highlight']
+  onPreview: (voyage?: Voyage) => void
   close: () => void
 }) {
   const {
@@ -612,44 +487,45 @@ function Picker({
         if (e.key === 'Escape') close()
       }}
     >
-      {open && (
-        <button className="float-right" onClick={close} aria-label="Close matches">
-          <X size={16} />
-        </button>
-      )}
       <strong>{name ?? (voyages.length === 1 ? shortName(voyages[0]) : 'Overlapping routes')}</strong>
       {!open ? (
         <div>
           {voyages.length > 1 ? voyages.length + ' voyages' : name ? shortName(voyages[0]) : voyages[0].title}
         </div>
       ) : (
-        voyages.map(v => (
-          <button
-            className="pick"
-            key={v.voyage_id}
-            onPointerEnter={e => {
-              if (e.pointerType !== 'touch') highlight([v])
-            }}
-            onPointerLeave={() => highlight()}
-            onFocus={() => highlight([v])}
-            onBlur={() => highlight()}
-            onClick={() => {
-              close()
-              select(v.voyage_id)
-            }}
-          >
-            {shortName(v)}
-            {points.flatMap(p =>
-              p.hits
-                .filter(h => h.voyage === v)
-                .map(({ point }) => (
-                  <small key={point.call_no}>
-                    {point.call_no}. {point.name}
-                  </small>
-                )),
-            )}
-          </button>
-        ))
+        <div
+          className="pick-list"
+          onPointerLeave={() => onPreview()}
+          onBlur={e => {
+            if (!e.currentTarget.contains(e.relatedTarget)) onPreview()
+          }}
+        >
+          {voyages.map(v => (
+            <button
+              className="pick"
+              key={v.voyage_id}
+              onPointerEnter={e => {
+                if (e.pointerType !== 'touch') onPreview(v)
+              }}
+              onFocus={() => onPreview(v)}
+              onClick={() => {
+                close()
+                select(v.voyage_id)
+              }}
+            >
+              {shortName(v)}
+              {points.flatMap(p =>
+                p.hits
+                  .filter(h => h.voyage === v)
+                  .map(({ point }) => (
+                    <small key={point.call_no}>
+                      {point.call_no}. {point.name}
+                    </small>
+                  )),
+              )}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   )
