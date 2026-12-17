@@ -31,7 +31,7 @@ and most records have no ship name.
 3. Focus a row to highlight its itinerary. Select it or a map mark to open the
    voyage. When marks overlap, offer all matching voyages and their visits.
    Keep the selection while it still matches. Offer **Fit voyage** explicitly.
-4. Show the original date wording, ordered calls, missing locations, reasons
+4. Show the original call dates, ordered calls, missing locations, reasons
    for breaks, purpose, outcome and notes. **Sources** opens the voyage
    citation with a collapsible list of location sources grouped by reference.
    Selecting a call locates it if mapped. On narrow screens put the list and details in
@@ -69,9 +69,8 @@ function overlaps(a: number | null, b: number | null, lo: number, hi: number) {
 
 The outer span can come from a single call or cover gaps between competing
 readings. Voyage 8363 has departure readings in 1492 and 1592. It matches
-1590 in the default view even though `date_conflict` is false. Explain this
-in **Why this match?** using the source wording. Even a voyage bracketed by
-both endpoints may have spent the day in port.
+1590 in the default view even though `date_conflict` is false. Even a voyage
+bracketed by both endpoints may have spent the day in port.
 
 Compare signed integers `year * 10000 + month * 100 + day`. Convert a BCE
 year `n` to `1 - n` and recover the year with `Math.floor(key / 10000)`.

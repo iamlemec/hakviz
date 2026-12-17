@@ -128,12 +128,9 @@ aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:
 .detail h3 span{font:12px Inter;color:var(--muted);float:right;margin-top:6px}
 .detail p{white-space:pre-line;margin-top:8px;line-height:1.65}
 .dates{color:var(--accent);margin-block:10px 14px}
-.detail details{font-size:13px}
-.detail summary{font-weight:510}
 .calls li{border-top:1px solid var(--line);padding:12px 0}
 .calls button{display:flex;gap:10px;align-items:baseline;text-align:left;font:550 18px/1.25 var(--serif);width:100%}
 .calls button span{font:12px Inter;color:var(--muted);min-width:16px}
-.calls button svg{margin-left:auto;flex-shrink:0;color:var(--accent)}
 .calls li>div{padding-left:26px}
 .calls small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
 .calls small svg{display:inline}

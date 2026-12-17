@@ -5,7 +5,6 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  Crosshair,
   Link2,
   MapPin,
   Maximize,
@@ -20,7 +19,6 @@ import {
   type Query,
   type Voyage,
   type Visit,
-  span,
   shortName,
 } from './catalogue'
 import { overlaps, period, spanLabel } from './dates'
@@ -359,7 +357,6 @@ function RecordPanel({
   const [failed, fail] = useState(false)
   const [attempt, retry] = useState(0)
   const back = useRef<HTMLButtonElement>(null)
-  const bounds = span(v, q.mode)
   const p = q.mode === 'undated' ? null : q.period
   useEffect(() => {
     if (new URLSearchParams(location.search).get('voyage') !== v.voyage_id)
@@ -424,22 +421,6 @@ function RecordPanel({
         {!record && !failed && <p>Loading the account…</p>}
         {record && (
           <>
-            <details>
-              <summary>Why this match?</summary>
-              <p>
-                {bounds
-                  ? (q.mode === 'between' ? 'Between reported endpoints' : 'Outer span of dated evidence') +
-                    ' · ' +
-                    spanLabel(...bounds)
-                  : 'No usable date span.'}
-              </p>
-              {record.start_text && <p>Departure — {record.start_text}</p>}
-              {record.end_text && <p>End — {record.end_text}</p>}
-              <p>
-                Dates can include calls and gaps between competing readings. See the original wording and notes
-                below.
-              </p>
-            </details>
             <h3>
               Itinerary{' '}
               <span>
@@ -459,7 +440,6 @@ function RecordPanel({
                     >
                       <span>{c.call_no}</span>
                       {c.label}
-                      {point && <Crosshair size={15} />}
                     </button>
                     <div>
                       {point && (
