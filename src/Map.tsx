@@ -1,20 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { resolve_alignment, type Anchor } from '@gum-jsx/core'
 import { type Voyage, type Visit, shortName } from './catalogue'
 import { Layer } from './Layer'
-import { countryLabels } from './countries'
+import { annotate, createMapText, type PortPlacement } from './mapLabels'
 import { face, rotate, zoomAt } from './globe'
-import {
-  createChart,
-  foreground,
-  globeRadius,
-  pick,
-  screen,
-  type XY,
-  type Camera,
-  type Chart,
-  type Marker,
-} from './mapScene'
+import { createChart, foreground, globeRadius, pick, type XY, type Camera, type Chart } from './mapScene'
 
 type Size = { width: number; height: number }
 type Props = {
@@ -45,88 +34,6 @@ function fit(size: Size, chart: Chart, points: Visit[]) {
   return center(size, scale)
 }
 
-const regions: [string, number, number, boolean?][] = [
-  ['North America', -100, 40],
-  ['South America', -57, -13],
-  ['Europe', 20, 52],
-  ['Africa', 13, 13],
-  ['Asia', 94, 47],
-  ['Australia', 134, -25],
-  ['North Atlantic Ocean', -43, 29, true],
-  ['South Atlantic Ocean', -13, -25, true],
-  ['Pacific Ocean', -137, -6, true],
-  ['Indian Ocean', 80, -19, true],
-  ['Pacific Ocean', 157, 20, true],
-  ['Caribbean Sea', -75, 13, true],
-]
-const priorityPorts = [
-  'Plymouth',
-  'Lisbon',
-  'Agadir roadstead',
-  'Hatorask Inlet',
-  'San Juan de Ulúa',
-  'Cabo San Antonio, Cuba',
-  'Faial Island',
-  'Malacca',
-  'Acapulco',
-  'Portsmouth',
-  'Dartmouth',
-  'Puerto Deseado',
-  'A Coruña',
-]
-function portRank(name: string) {
-  const rank = priorityPorts.indexOf(name)
-  return rank < 0 ? priorityPorts.length : rank
-}
-
-// Resolve Gum's anchors as percentages of the live label's own box.
-const anchors: Anchor[] = [
-  ['start', 'center'],
-  ['end', 'center'],
-  ['center', 'end'],
-  ['center', 'start'],
-  ['start', 'end'],
-  ['end', 'end'],
-  ['start', 'start'],
-  ['end', 'start'],
-]
-const portPositions = anchors.map(anchor => {
-  const align = resolve_alignment(anchor)
-  const x = Number(align.x)
-  const y = Number(align.y)
-  return {
-    dx: 1 - 2 * x,
-    dy: 1 - 2 * y,
-    transform: `translate(${-100 * x}%, ${-100 * y}%)`,
-  }
-})
-
-type PortPosition = (typeof portPositions)[number]
-type Label = { name: string; at: XY; half: number }
-
-// Account for possible grouped numbers before any voyage is selected.
-function groupCalls(dots: Marker[]) {
-  const groups = new Map<Voyage, { at: XY; nums: number[] }[]>()
-  const clearance = new Map<XY, number>()
-  for (const { at, hits } of dots) {
-    for (const { voyage, point } of hits) {
-      let calls = groups.get(voyage)
-      if (!calls) {
-        calls = []
-        groups.set(voyage, calls)
-      }
-      const group = calls.find(n => distance(n.at, at) < 23)
-      if (group) {
-        group.nums.push(point.call_no)
-        // Long lists of call numbers need more room than a two-call badge.
-        const half = 5 + group.nums.join('·').length * 3
-        clearance.set(group.at, Math.max(clearance.get(group.at) ?? 20, half))
-      } else calls.push({ at, nums: [point.call_no] })
-    }
-  }
-  return { groups, clearance }
-}
-
 type Pick = ReturnType<typeof pick> & { at: XY }
 export function AtlasMap({ rows, selected, focus, highlight, select, locate }: Props) {
   const host = useRef<HTMLDivElement>(null)
@@ -145,12 +52,20 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
     () => (size.width && size.height ? chart.background(size, cam) : null),
     [chart, cam, size],
   )
+  const text = useMemo(() => createMapText(size.width), [size.width])
+  const anchors = useMemo(() => new Map<string, PortPlacement>(), [rows])
   const scene = useMemo(() => {
     if (!map) return null
     let active = focus
     if (popup) active = new Set(popup.preview ? [popup.preview] : [...focus, ...popup.hit.voyages])
-    return foreground(chart, size, cam, rows, active)
-  }, [map, chart, size, cam, rows, focus, popup])
+    const routes = foreground(chart, size, cam, rows, active)
+    const numbered = popup?.preview && popup.preview !== selected ? undefined : selected
+    return annotate(routes, chart, cam, text, anchors, numbered)
+  }, [map, chart, size, cam, rows, focus, popup, selected, text, anchors])
+  useLayoutEffect(() => {
+    if (!scene) return
+    for (const [key, placement] of scene.placements) anchors.set(key, placement)
+  }, [scene, anchors])
   function preview(voyage?: Voyage) {
     setPicker(prev => prev?.open ? { ...prev, preview: voyage } : prev)
     highlight(voyage ? [voyage] : undefined)
@@ -241,9 +156,7 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
   }
   function hit(e: React.PointerEvent, at: XY) {
     if (!scene) return null
-    const index = (e.target as HTMLElement).dataset.marker
-    const marker = index === undefined ? undefined : scene.dots[Number(index)]
-    const result = pick(scene, at, e.pointerType === 'touch' ? 17 : 10, marker)
+    const result = pick(scene, at, e.pointerType === 'touch' ? 17 : 10)
     return result.voyages.length ? { ...result, at } : null
   }
   function press(e: React.PointerEvent) {
@@ -302,99 +215,6 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
     if (origin.voyage) select(origin.voyage.voyage_id)
   }
 
-  // Keep each port on the same side of its dot until the zoom changes.
-  const anchorsAtZoom = useMemo(() => new Map<string, PortPosition>(), [cam.scale])
-  const { labels, placements, groups } = useMemo(() => {
-    const labels: React.ReactNode[] = []
-    const occupied: Label[] = []
-    const placements = new Map<XY, { key: string; position: PortPosition }>()
-    const radius = globeRadius * cam.scale
-    const pixelsPerDegree = chart.pixelsPerDegree(cam.scale)
-    const dots = scene?.dots ?? []
-    const { groups, clearance } = groupCalls(dots)
-    function label(item: Label, kind: string, style?: React.CSSProperties, index?: number) {
-      const { name, at, half } = item
-      const [x, y] = at
-      const dx = Math.abs(x - size.width / 2) + half
-      const dy = Math.abs(y - size.height / 2) + 9
-      if (Math.hypot(dx, dy) > radius || occupied.some(l => l.name === name)) return
-      if (x < half + 8 || y < 16 || x > size.width - half - 8 || y > size.height - 16) return
-      if (occupied.some(l => Math.abs(x - l.at[0]) < half + l.half + 5 && Math.abs(y - l.at[1]) < 22)) return
-      if (
-        dots.some(
-          (d, i) =>
-            i !== index && Math.abs(d.at[1] - y) < 17 && Math.abs(d.at[0] - x) < half + (clearance.get(d.at) ?? 11),
-        )
-      )
-        return
-      occupied.push(item)
-      labels.push(
-        <span key={name} className={'place ' + kind} style={style ?? { left: x, top: y }} data-marker={index}>
-          {name}
-        </span>,
-      )
-      return true
-    }
-    // Try every visible port, including at full globe. The order breaks ties in crowded areas.
-    const candidates = dots
-      .map((dot, index) => ({ index, rank: portRank(dot.hits[0].point.name) }))
-      .sort((a, b) => a.rank - b.rank)
-    for (const { index } of candidates) {
-      const marker = dots[index]
-      const { name, lon, lat } = marker.hits[0].point
-      const key = lon + ',' + lat
-      const fixed = anchorsAtZoom.get(key)
-      const half = name.length * 3.35 + 3
-      for (const position of fixed ? [fixed] : portPositions) {
-        const { dx, dy, transform } = position
-        const left = marker.at[0] + dx * (dy ? 10 : 13)
-        const top = marker.at[1] + dy * (dx ? 10 : 14)
-        const at: XY = [left + dx * half, top + dy * 7]
-        const kind = marker.active ? 'port active' : 'port'
-        if (label({ name, at, half }, kind, { left, top, transform }, index)) {
-          placements.set(marker.at, { key, position })
-          break
-        }
-      }
-    }
-    for (const [name, lon, lat, water] of regions) {
-      if (!water && pixelsPerDegree > 6) continue
-      if (name === 'Caribbean Sea' && cam.scale < 1.65) continue
-      if (cam.scale > 3.5) continue
-      const projected = chart.project(lon, lat)
-      if (!projected) continue
-      const at = screen(projected, cam)
-      if (name === 'North Atlantic Ocean' && size.width < 570) at[1] += 40
-      const half = name.length * (size.width < 570 ? 5 : water ? 6 : 8)
-      const dy = Math.abs(at[1] - size.height / 2) + 9
-      const width = Math.sqrt(Math.max(0, radius * radius - dy * dy)) - half - 4
-      if (width <= 0 || Math.abs(at[0] - size.width / 2) > width + 30) continue
-      at[0] = clamp(at[0], size.width / 2 - width, size.width / 2 + width)
-      label({ name, at, half }, water ? 'ocean' : 'continent')
-    }
-    // Give larger countries first choice of the remaining space.
-    for (const { name, positions, size: extent } of countryLabels) {
-      if (extent * pixelsPerDegree < 38) break
-      const half = name.length * 4.4 + 2
-      for (const { lon, lat, span } of positions) {
-        const point = chart.project(lon, lat)
-        if (!point) continue
-        const at = screen(point, cam)
-        if (at[0] < 0 || at[0] > size.width || at[1] < 0 || at[1] > size.height) continue
-        // Keep names off narrow strips of land and the foreshortened rim.
-        const west = chart.project(lon - span / 2, lat)
-        const east = chart.project(lon + span / 2, lat)
-        if (!west || !east || (east[0] - west[0]) * cam.scale < half * 1.5) continue
-        if (label({ name, at, half }, 'country')) break
-      }
-    }
-    return { labels, placements, groups }
-  }, [size, scene, cam, chart, anchorsAtZoom])
-  useLayoutEffect(() => {
-    for (const { key, position } of placements.values()) anchorsAtZoom.set(key, position)
-  }, [anchorsAtZoom, placements])
-
-  const numbers = selected && (!popup?.preview || popup.preview === selected) ? groups.get(selected) ?? [] : []
   return (
     <section className="atlas" aria-label="Voyage map">
       <div
@@ -403,6 +223,7 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
         tabIndex={0}
         role="region"
         aria-label="Rotate the globe with arrow keys and zoom with plus or minus"
+        aria-description={scene?.description}
         style={{ cursor: picker && !picker.open ? 'pointer' : undefined }}
         onKeyDown={e => {
           const keys: Record<string, XY> = {
@@ -436,17 +257,6 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
             <Layer fragment={map} ratio={size.ratio} />
             <div className="paper" />
             <Layer fragment={scene.fragment} ratio={size.ratio} />
-            {labels}
-            {numbers.map(({ at, nums }, i) => {
-              // Let a wide group grow away from the fixed label.
-              const side = placements.get(at)?.position.dx ?? 0
-              const justifyContent = side > 0 ? 'end' : side < 0 ? 'start' : 'center'
-              return (
-                <span key={i} className="call-marker" style={{ left: at[0], top: at[1], justifyContent }}>
-                  <span className="number">{nums.join('·')}</span>
-                </span>
-              )
-            })}
           </>
         )}
       </div>

@@ -149,8 +149,8 @@ needs to be served.
 Use `@gum-jsx/core` for layout, `@gum-jsx/maps` for geography,
 `@gum-jsx/gpu` for drawing the map and `@gum-jsx/react` for the timeline
 and SVG fallback. Follow [Gum Studio's linked packages](../../gum/package.json)
-and pin the [Gum workspace](../../gum-jsx/) for builds (reviewed at
-`8af4231`, GPU `feed65f`). Resolve one copy of core and React in Vite.
+and use the [Gum workspace](../../gum-jsx/) with `create_picker` and
+`with_hit`. Resolve one copy of core and React in Vite.
 Hakviz calls Gum's public APIs for all visualization work. The maps package
 uses [D3 internally for projection](../../gum-jsx/gum-jsx-maps/package.json).
 
@@ -201,7 +201,7 @@ Use Gum’s `create_geo_projection` with the same dimensions, rotation
 and `fit_to: 'sphere'` for every layer. Keep the full projection for
 locating calls and fitting voyages. Stream the geography through a copy
 with `clipExtent` set to the padded viewport in map coordinates. Build
-immutable Gum fragments with `draw_path` and `Points`.
+immutable Gum fragments with `draw_path`, `Points`, `Text` and `Box`.
 
 Use a single orthographic globe with an initial isometric view facing
 45° W and about 35.26° N. Keep north up. Horizontal drags change longitude
@@ -259,11 +259,15 @@ for adapted locations and keep each `location_source` available.
   number. Keep a text equivalent in the list. Support the arrow keys for
   rotation and the plus and minus keys for zoom.
 - Consider every visible port at every zoom, including the full globe.
-  Give the priority ports in [Map.tsx](../src/Map.tsx) first choice of space.
-  Draw names over route lines and reserve room for grouped call numbers.
+  Give the priority ports in [mapLabels.ts](../src/mapLabels.ts) first choice of space.
+  Draw names over route lines. Keep a 4 CSS pixel gap between each name's
+  measured bounds and its dot or visible number badge at every zoom.
+  Measure diagonals to the nearest corner. Let dots grow into the gap
+  on hover so the name stays still.
 - Choose the first of eight Gum anchors that clears the globe edge,
-  viewport, markers and other names. Keep that anchor until the zoom
-  changes. Hide a name if its position becomes crowded.
+  viewport, markers and other names. Try the previous side first when
+  zoom or numbered calls change. During rotation, keep the side fixed
+  and hide a name if its position becomes crowded.
 
 ### GPU rendering and input
 
@@ -281,10 +285,18 @@ and show the same fragments with `<GumFragment>` until the first GPU draw.
   Use `renderer.render(fragment)` for changed layers. Keep projection and
   date filtering on the CPU. Batch gestures into one update per animation
   frame. Apply the same rotation and zoom to both layers and labels.
+- The GPU backend skips live text. Use Gum's default path mode for place
+  names, halos and numbered calls on the voyage layer. Load fixed weights
+  of EB Garamond and Inter with the catalogue, including extended Latin
+  for port names. Cache each laid-out label by name and style. Use Gum's
+  measured bounds, including overhanging ink, for placement and picking.
 - React handles pointer capture, wheel and pinch on the map container.
-  Invert the view transform for hit testing against projected calls and
-  clipped leg segments. Keep a screen-sized hit tolerance. Put live labels,
-  focus and tooltips in the DOM because the GPU backend skips live text.
+  Query `create_picker` on the annotated voyage fragment for all overlaps.
+  Prefer exact port label bounds, then the nearest calls within 10 pixels
+  (17 on touch), then routes within 60% of that radius. Gum tests each
+  voyage’s drawn paths, including dash gaps. Keep route matches in catalogue
+  order when highlights change. Keep the tooltip and voyage picker in the DOM.
+  Describe visible places on the map region for assistive technology.
 - On resize, update layout and call `renderer.resize(size, devicePixelRatio)`
   before drawing. Call `dispose()` on unmount or failure, including for
   renderers that finish loading late. If Wasm or WebGL2 fails or the context

@@ -23,6 +23,7 @@ import {
 } from './catalogue'
 import { overlaps, period, spanLabel } from './dates'
 import { AtlasMap } from './Map'
+import { loadMapFonts } from './mapLabels'
 import { Timeline, Dialog } from './Timeline'
 import './style.css'
 
@@ -561,8 +562,8 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
 const root = createRoot(document.getElementById('root')!)
 function start() {
   root.render(<div className="status">Opening the atlas…</div>)
-  loadCatalogue()
-    .then(catalogue => root.render(<Atlas catalogue={catalogue} />))
+  Promise.all([loadCatalogue(), loadMapFonts()])
+    .then(([catalogue]) => root.render(<Atlas catalogue={catalogue} />))
     .catch((err: Error) =>
       root.render(
         <div className="status" role="alert">

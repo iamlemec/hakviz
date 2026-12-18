@@ -1,5 +1,5 @@
 import { LayoutPass, draw_path, make_fragment, place_fragment, px, Points } from '@gum-jsx/core'
-import type { Fragment, PathCommand, Size } from '@gum-jsx/core'
+import type { Fragment, PathCommand, Picker, Size } from '@gum-jsx/core'
 import { create_geo_projection, type GeoView } from '@gum-jsx/maps'
 import { indexTerrain, globeCap } from './terrain'
 import { land, coarseLand } from './countries'
@@ -9,8 +9,7 @@ import type { Voyage, Visit } from './catalogue'
 export type XY = [number, number]
 export type Camera = { x: number; y: number; scale: number }
 export type Hit = { voyage: Voyage; point: Visit }
-type Segment = { from: XY; to: XY; voyage: Voyage }
-export type Marker = { at: XY; hits: Hit[]; active: boolean }
+export type Marker = { index: number; at: XY; hits: Hit[]; active: boolean }
 export const globeRadius = 450
 export type Chart = ReturnType<typeof createChart>
 
@@ -179,6 +178,10 @@ export function createChart(rotation: Rotation = home) {
 
 const routeGray = '#706f6b'
 const routeAccent = '#922f19'
+const dot = { size: 7, stroke: 1.5 }
+const highlightedDot = { size: 10, stroke: 2.2 }
+export const dotRadius = (dot.size + dot.stroke) / 2
+export const highlightedDotRadius = (highlightedDot.size + highlightedDot.stroke) / 2
 const dash = [5, 4]
 const dashPeriod = dash[0] + dash[1]
 
@@ -213,13 +216,12 @@ export function foreground(
   focus: ReadonlySet<Voyage>,
 ) {
   const markers = new Map<string, Marker>()
-  const segments: Segment[] = []
   // Draw highlighted routes last without changing the order of overlapping hits.
-  const base: ReturnType<typeof draw_path>[] = []
-  const bold: ReturnType<typeof draw_path>[] = []
-  for (const voyage of rows) {
+  const base: Fragment[] = []
+  const bold: Fragment[] = []
+  for (const [index, voyage] of rows.entries()) {
     const active = focus.has(voyage)
-    const strokes = active ? bold : base
+    const strokes: ReturnType<typeof draw_path>[] = []
     for (const { commands, dashed } of routePaths(voyage)) {
       let last: XY | undefined
       let drawing = false,
@@ -250,7 +252,6 @@ export function foreground(
             path.push({ kind: 'M', x: from[0] - phase * dx, y: from[1] - phase * dy })
           }
           path.push({ kind: 'L', x: to[0], y: to[1] })
-          segments.push({ from, to, voyage })
         }
         drawing = range?.[1] === 1
         distance += length
@@ -268,6 +269,11 @@ export function foreground(
         }),
       )
     }
+    // One target covers all solid and dashed sections of this voyage.
+    if (strokes.length) {
+      const layer = active ? bold : base
+      layer.push(make_fragment({ size, draw: strokes, hit: { id: 'route', index } }))
+    }
     for (const point of voyage.route) {
       const key = point.lon + ',' + point.lat
       let marker = markers.get(key)
@@ -276,7 +282,7 @@ export function foreground(
         if (!xy) continue
         const at = screen(xy, camera)
         if (at[0] < -15 || at[1] < -15 || at[0] > size.width + 15 || at[1] > size.height + 15) continue
-        marker = { at, hits: [], active: false }
+        marker = { index: markers.size, at, hits: [], active: false }
         markers.set(key, marker)
       }
       marker.hits.push({ voyage, point })
@@ -286,22 +292,28 @@ export function foreground(
 
   const dots = Array.from(markers.values())
   const layers: Fragment[] = []
+  const batches = new Map<string, Marker[]>()
   for (const active of [false, true]) {
     const group = dots.filter(m => m.active === active)
+    const style = active ? highlightedDot : dot
     const color = active ? routeAccent : focus.size ? '#99958b' : routeGray
     function points(list: Marker[], fill: string) {
       if (!list.length) return
+      const id = 'ports-' + batches.size
+      batches.set(id, list)
       layers.push(
         new LayoutPass().layout(
           new Points({
+            hit_id: id,
+            hit_area: 'center',
             width: px(size.width),
             height: px(size.height),
             space: 'local',
-            point_size: px(active ? 10 : 7),
-            points: list.map(({ at: [x, y] }) => [x / size.width, y / size.height] as XY),
+            point_size: px(style.size),
+            points: list.map(({ at: [x, y] }) => [px(x), px(y)] as const),
             fill,
             stroke: color,
-            stroke_width: px(active ? 2.2 : 1.5),
+            stroke_width: px(style.stroke),
           }),
         ),
       )
@@ -318,31 +330,30 @@ export function foreground(
   }
   const fragment = make_fragment({
     size,
-    draw: [...base, ...bold],
-    children: layers.map(f => place_fragment(f)),
+    children: [...base, ...bold, ...layers].map(f => place_fragment(f)),
   })
-  return { fragment, dots, segments }
+  return { fragment, dots, rows, batches }
 }
 
-export function pick(scene: ReturnType<typeof foreground>, [x, y]: XY, tolerance: number, marker?: Marker) {
-  // A port label identifies one location even when several dots are close together.
-  const points = marker
-    ? [marker]
-    : scene.dots
-        .filter(m => Math.hypot(x - m.at[0], y - m.at[1]) < tolerance)
-        .sort((a, b) => Math.hypot(x - a.at[0], y - a.at[1]) - Math.hypot(x - b.at[0], y - b.at[1]))
-  const voyages = new Set<Voyage>()
-  for (const m of points) for (const h of m.hits) voyages.add(h.voyage)
-  if (!points.length)
-    for (const {
-      from: [a, b],
-      to: [c, d],
-      voyage,
-    } of scene.segments) {
-      const dx = c - a,
-        dy = d - b
-      const t = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1)))
-      if (Math.hypot(x - a - t * dx, y - b - t * dy) < tolerance * 0.6) voyages.add(voyage)
-    }
-  return { points, voyages: [...voyages] }
+export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, at: XY, tolerance: number) {
+  const hits = scene.picker.hits(at, tolerance)
+  // Exact names win over nearby dots. A dot can represent several voyages.
+  const label = hits.find(hit => hit.id === 'label' && hit.distance === 0)
+  const points = label
+    ? [scene.dots[label.index!]]
+    : hits
+        .flatMap(hit => {
+          const batch = hit.id && scene.batches.get(hit.id)
+          return batch && hit.distance < tolerance ? [{ marker: batch[hit.index!], distance: hit.distance }] : []
+        })
+        .sort((a, b) => a.distance - b.distance || a.marker.index - b.marker.index)
+        .map(hit => hit.marker)
+  // Highlighting changes paint order. Keep the chooser in catalogue order.
+  const voyages = points.length
+    ? [...new Set(points.flatMap(marker => marker.hits.map(hit => hit.voyage)))]
+    : hits
+        .filter(hit => hit.id === 'route' && hit.distance < tolerance * 0.6)
+        .sort((a, b) => a.index! - b.index!)
+        .map(hit => scene.rows[hit.index!])
+  return { points, voyages }
 }

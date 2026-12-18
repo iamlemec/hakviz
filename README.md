@@ -6,8 +6,8 @@ A static atlas of voyages in Hakluyt’s *Principal Navigations*. The
 ## Run locally
 
 Use Bun with sibling checkouts of `hakluyt` and `gum-jsx`. The latter needs
-the core, maps, math, react and gpu submodules (developed against workspace
-`8af4231`). The exporter uses the [Hakluyt build](../hakluyt/docs/EXTRACTION.md#offline-build)
+the core, maps, math, react and gpu submodules with Gum’s `create_picker`
+and `with_hit` APIs. The exporter uses the [Hakluyt build](../hakluyt/docs/EXTRACTION.md#offline-build)
 and its existing Python environment with DuckDB.
 
 ```sh
