@@ -87,8 +87,9 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
           </p>
           <h3>Reading the map</h3>
           <p>
-            Lines show the order of documented calls. Gaps mark missing locations or uncertain links. Hollow
-            circles mark approximate places. The itinerary highlights arrival and departure dates that
+            Lines connect mapped calls in order, skipping stops without coordinates. A recorded gap or
+            uncertain order breaks the line. Hollow circles mark approximate places.
+            The itinerary highlights arrival and departure dates that
             overlap the selected period.
           </p>
           <p>

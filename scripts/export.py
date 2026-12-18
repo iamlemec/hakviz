@@ -27,6 +27,17 @@ def require(condition, message):
         raise ValueError(f"{SOURCE}: {message}")
 
 
+def mapped_calls(stops):
+    """Skip unmapped calls, carrying any gap or uncertain order to the next point."""
+    start_line = True
+    for call in stops:
+        if call["from_previous"] != "ordered":
+            start_line = True
+        if call["longitude"] is not None:
+            yield call, start_line
+            start_line = False
+
+
 def extract(db, coverage):
     calls = defaultdict(list)
     for call in rows(db, """
@@ -47,14 +58,16 @@ def extract(db, coverage):
         points = row.pop("route")
         require(voyage and all(voyage[k] == val for k, val in row.items()), f"voyage {key} differs")
         stops = calls.pop(key, [])
-        mapped = [c for c in stops if c["longitude"] is not None]
+        mapped = list(mapped_calls(stops))
         require(len(stops) == row["call_count"] and len(mapped) == len(points) == row["mapped_count"],
                 f"wrong call counts on {key}")
-        for point, call in zip(points, mapped):
+        for point, (call, start_line) in zip(points, mapped):
             n = call["call_no"]
             require(point["lon"] == call["longitude"] and point["lat"] == call["latitude"]
                     and point["approximate"] == (call["kind"] == "area")
                     and point["break_before"] == ((key, n) not in legs), f"wrong point at {key}.{n}")
+            # Validate the source leg above before applying the map's continuity rule.
+            point["break_before"] = start_line
             point.update({k: call[k] for k in ["call_no", "name", *EVENTS]})
         index.append(dict(voyage_id=str(key), route=points, **{k: row[k] for k in FIELDS}))
         records.append(dict(voyage, voyage_id=str(key), calls=stops))

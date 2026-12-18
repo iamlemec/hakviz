@@ -18,18 +18,27 @@ export function screen([x, y]: XY, camera: Camera): XY {
   return [x * camera.scale + camera.x, y * camera.scale + camera.y]
 }
 
-function grid() {
+function meridian(lon: number): XY[] {
+  return Array.from({ length: 37 }, (_, i) => [lon, i * 5 - 90])
+}
+
+function parallel(lat: number): XY[] {
+  return Array.from({ length: 73 }, (_, i) => [i * 5 - 180, lat])
+}
+
+const referenceLines = [parallel(0), meridian(0)]
+
+function grid(step: number) {
   const lines: XY[][] = []
-  for (let lon = -180; lon <= 180; lon += 15)
-    lines.push(Array.from({ length: 37 }, (_, i) => [lon, i * 5 - 90]))
-  for (let lat = -75; lat <= 75; lat += 15)
-    lines.push(Array.from({ length: 73 }, (_, i) => [i * 5 - 180, lat]))
+  for (let lon = -180; lon < 180; lon += step)
+    if (lon !== 0) lines.push(meridian(lon))
+  for (let lat = -90 + step; lat < 90; lat += step)
+    if (lat !== 0) lines.push(parallel(lat))
   return lines
 }
 
-const graticule = grid()
-const detailed = indexTerrain(land)
-const coarse = indexTerrain(coarseLand)
+const detailed = { terrain: indexTerrain(land), graticule: grid(5) }
+const coarse = { terrain: indexTerrain(coarseLand), graticule: grid(10) }
 const detailThreshold = 14.5 // CSS pixels per degree
 const margin = 16 // Keep strokes, hit targets and polygon closing edges outside the viewport.
 
@@ -93,18 +102,23 @@ export function createChart(rotation: Rotation = home) {
     return point
   }
 
-  function layoutMap(terrain: typeof detailed, extent: Extent, scale: number) {
+  function layoutMap(extent: Extent, scale: number) {
+    const { terrain, graticule } = pixelsPerDegree(scale) >= detailThreshold ? detailed : coarse
     const clipped = create_geo_projection(land, view, diameter, diameter).clipExtent(extent)
     const { stream, take } = trace(clipped)
     const cap = globeCap(rotation, globeRadius, extent)
     stream.sphere!()
     const ocean = take()
-    for (const line of graticule) {
-      stream.lineStart()
-      for (const [lon, lat] of line) stream.point(lon, lat)
-      stream.lineEnd()
+    function gridPath(lines: XY[][]) {
+      for (const line of lines) {
+        stream.lineStart()
+        for (const [lon, lat] of line) stream.point(lon, lat)
+        stream.lineEnd()
+      }
+      return take()
     }
-    const grid = take()
+    const grid = gridPath(graticule)
+    const references = gridPath(referenceLines)
     terrain.land(stream, cap)
     const coast = take()
     terrain.borders(stream, cap)
@@ -115,6 +129,7 @@ export function createChart(rotation: Rotation = home) {
     }
     paint(ocean, '#f5edd8')
     paint(grid, 'none', 'rgba(120,93,55,0.28)', 0.6)
+    paint(references, 'none', 'rgba(120,93,55,0.44)', 0.85)
     paint(coast, '#decda9')
     paint(borders, 'none', 'rgba(115,87,51,0.55)', 0.65)
     paint(coast, 'none', '#957e58', 0.8)
@@ -128,8 +143,7 @@ export function createChart(rotation: Rotation = home) {
       [(-x - margin) / scale, (-y - margin) / scale],
       [(size.width - x + margin) / scale, (size.height - y + margin) / scale],
     ]
-    const terrain = pixelsPerDegree(scale) >= detailThreshold ? detailed : coarse
-    const map = layoutMap(terrain, extent, scale)
+    const map = layoutMap(extent, scale)
     return make_fragment({
       size,
       children: [place_fragment(map, [x, y], [scale, 0, 0, scale, 0, 0])],
@@ -147,7 +161,7 @@ export function createChart(rotation: Rotation = home) {
     v.route.forEach((to, i) => {
       const from = v.route[i - 1]
       if (!from || to.break_before || (from.lon === to.lon && from.lat === to.lat)) return
-      const path = from.approximate || to.approximate ? approx : solid
+      const path = from.approximate || to.approximate || to.call_no > from.call_no + 1 ? approx : solid
       stream.lineStart()
       stream.point(from.lon, from.lat)
       stream.point(to.lon, to.lat)

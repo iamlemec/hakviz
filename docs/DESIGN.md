@@ -47,7 +47,7 @@ include 10 points and two visits to Plymouth.
 
 ## Date rules
 
-Use Hakluyt's [reported dates and route rules](../../hakluyt/docs/EXTRACTION.md#read-the-map).
+Use Hakluyt's [reported dates](../../hakluyt/docs/EXTRACTION.md#read-the-map).
 All windows are closed intervals. For day `d` query `[d, d]`. Expand an
 incomplete lower bound to the first day and an upper bound to the last day
 of its month or year. Reject reversed bounds and invalid dates inline.
@@ -97,8 +97,13 @@ finished build in place. Keep generated files in ignored `public/data/`.
 
 Parquet omits call numbers. For each voyage, pair route entries by position
 with `points` sorted by `call_no`. Check lengths, coordinates and precision.
-For each point, `break_before` must be true exactly when no `legs` row ends
+In the source, `break_before` must be true exactly when no `legs` row ends
 at that call. Repeated coordinates make a coordinate join unsafe.
+
+After this check, set `break_before` in the browser index for the first
+mapped call and whenever any link since the previous mapped call has a gap
+or uncertain order. Connect mapped calls across any number of unmapped
+stops if every link is ordered. Keep the source leg counts unchanged.
 
 Read all `calls` with a left join to `places` by `place_id`. Attach events to
 points by `(voyage_id, call_no)`. Preserve the entire call list for details,
@@ -214,10 +219,11 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
    topology](https://github.com/topojson/world-atlas). Draw land over the
    grid and stroke the `interior_borders` mesh once.
    Divide stroke widths by the camera scale so lines stay thin at every zoom.
-   Use `countries-110m.json` for overview maps and switch to
-   `countries-50m.json` at 14.5 CSS pixels per degree. Measure at the center
-   of the globe. Dragging, scrolling and releasing the pointer all use the
-   same scale rule.
+   Use `countries-110m.json` and a 10° grid for overview maps. At 14.5 CSS
+   pixels per degree measured at the center of the globe, switch to
+   `countries-50m.json` and a 5° grid. Dragging, scrolling and releasing
+   the pointer all use the same scale rule. Give the equator and prime
+   meridian a slightly darker, wider stroke at both grid spacings.
    Modern countries provide geographic context. Place names on wide
    stretches of land where call markers and port names leave room.
 
@@ -227,7 +233,7 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
    offscreen runs so a polygon can still enclose the viewport. Clip the
    result 16 pixels beyond the globe’s viewport to hide closing edges.
 
-2. **Voyages.** Stream each call and each nonzero leg without a break
+2. **Voyages.** Stream each mapped call and each nonzero link without a break
    through Gum’s fitted projection in `[lon, lat]` order. Keep separate
    subpaths at the horizon so hits never cross an invisible section.
    Cache each voyage’s projected legs until the globe rotates.
@@ -238,7 +244,8 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
 Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 for adapted locations and keep each `location_source` available.
 
-- Link calls in order. Use dashed links if either end is approximate.
+- Link mapped calls in order. Use dashed links if either end is approximate
+  or the line skips calls without coordinates.
 - Use hollow circles for areas and solid dots for sites.
   All 2,875 mapped calls in this build are approximate. Only
   23 of 938 legs have single-day departure and arrival readings in order.
@@ -300,8 +307,10 @@ These are reference counts for this build, never constants in the app.
 
 1. Check inclusive edges, nulls, 443 BCE (two matches, one mapped), and
    **Between endpoints** on 1 June 1590 (three matches, two mapped).
-2. Inspect Hopewell's break from call 2 to 7, the three unconnected points
-   of 8930, repeated visits on 67 and the Pacific crossing on 8364.
+2. Check the lines from call 6 to 8 on voyage 40 and from 2 to 7 on
+   Hopewell (8390). Verify the break from 2 to 4 on 8359, the three
+   unconnected points of 8930, repeated visits on 67 and the Pacific
+   crossing on 8364.
 3. Try a keyboard-only search, a shared link, a phone layout and a failed
    detail fetch. Scrub dates with the network disabled after loading.
 4. Compare the GPU and SVG views after rotation, zoom and resize. Force context
