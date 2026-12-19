@@ -4,8 +4,11 @@
   "type": "module",
   "scripts": {
     "data": "${HAKLUYT_PYTHON:-../hakluyt/.venv/bin/python} scripts/export.py",
+    "publish-data": "bun run data && python3 scripts/release.py publish",
+    "fetch-data": "python3 scripts/release.py fetch",
     "dev": "bun run data && vite",
-    "build": "bun run data && tsc --noEmit && vite build",
+    "build": "bun run data && bun run build:site",
+    "build:site": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
