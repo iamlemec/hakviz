@@ -35,26 +35,51 @@ import {
 } from './mapScene'
 import type { Voyage } from './catalogue'
 
-// Gum outlines the default instance of a variable font. Load the map's actual weights.
+// Keep the map's static faces separate from the UI's variable fonts.
 const fonts = new Fonts()
-fonts.register_url('Atlas', new URL(medium, import.meta.url), { weight: 500 })
-fonts.register_url('Atlas', new URL(italic, import.meta.url), { style: 'italic' })
-fonts.register_url('Atlas Extended', new URL(extended, import.meta.url), { weight: 500 })
-fonts.register_url('Inter', new URL(inter, import.meta.url), { weight: 600 })
+const faces = [
+  ['Map Garamond', 500, 'normal', medium],
+  ['Map Garamond', 400, 'italic', italic],
+  ['Map Garamond Extended', 500, 'normal', extended],
+  ['Map Inter', 600, 'normal', inter],
+] as const
+for (const [family, weight, style, url] of faces) {
+  fonts.register_url(family, new URL(url, import.meta.url), { weight, style })
+}
 
+// SVG needs the same faces during startup and after WebGL context loss.
+async function prepareFonts() {
+  const families = new Set(faces.map(([family]) => family))
+  await Promise.all(Array.from(families, family => fonts.load(family)))
+  if (typeof document === 'undefined') return
+  const loaded = await Promise.all(
+    faces.map(([family, weight, style]) => {
+      const data = fonts.resolve(family, weight, style).font_data!()
+      return new FontFace(family, data, { weight: String(weight), style }).load()
+    }),
+  )
+  for (const face of loaded) document.fonts.add(face)
+}
+
+let loading: Promise<void> | undefined
 export function loadMapFonts() {
-  return Promise.all(['Atlas', 'Atlas Extended', 'Inter'].map(family => fonts.load(family)))
+  return (loading ??= prepareFonts().catch(error => {
+    loading = undefined
+    throw error
+  }))
 }
 
 // Only consult outline fonts for the map, including extended Latin place names.
 const provider = {
   resolve: fonts.resolve.bind(fonts),
-  fallback: () => fonts.resolve('Atlas Extended', 500, 'normal'),
+  fallback: () => fonts.resolve('Map Garamond Extended', 500, 'normal'),
 }
-const pass = new LayoutPass({ fonts: { value: provider, version: fonts.version } })
+const pass = new LayoutPass({
+  fonts: { value: provider, version: fonts.version },
+  text_mode: { value: 'live', version: 'live' },
+})
 
-// LayoutPass defaults to text paths. Cache the finished fragment so turning
-// the globe only changes where we place it.
+// Cache the shaped label so turning the globe only changes where we place it.
 function cached(build: (name: string) => Element) {
   const cache = new Map<string, Fragment>()
   return (name: string) => {
@@ -69,7 +94,7 @@ function cached(build: (name: string) => Element) {
 
 function placeNames(size: number, color: string, style: TextOptions = {}, spacing = 0) {
   const options: TextOptions = {
-    font_family: 'Atlas',
+    font_family: 'Map Garamond',
     font_size: px(size),
     line_height: 1,
     color,
@@ -106,7 +131,7 @@ const callBadge = cached(
       border_color: '#fff6df',
       border_width: px(1),
       border_radius: px(badgeSize / 2),
-      children: new Text({ font_family: 'Inter', font_size: px(11), color: '#fff', wrap: false, children }),
+      children: new Text({ font_family: 'Map Inter', font_size: px(11), color: '#fff', wrap: false, children }),
     }),
 )
 

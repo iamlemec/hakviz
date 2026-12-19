@@ -67,6 +67,7 @@ export const Layer = memo(function Layer({ fragment, ratio }: { fragment: Fragme
     try {
       renderer.resize(fragment.size, ratio)
       renderer.render(fragment)
+      if (renderer.info.skipped_text_runs) return failed.current()
       setReady(true)
     } catch {
       failed.current()
