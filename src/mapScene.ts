@@ -43,6 +43,8 @@ const margin = 16 // Keep strokes, hit targets and polygon closing edges outside
 
 type Extent = [XY, XY]
 type GeoProjection = ReturnType<typeof create_geo_projection>
+type Leg = { commands: PathCommand[]; dashed: boolean }
+const locationKey = (point: Visit) => point.lon + ',' + point.lat
 
 // Convert Gum's clipped projection stream into drawing commands. The stream
 // splits lines on exit/reentry and closes clipped polygons along the edges.
@@ -149,27 +151,33 @@ export function createChart(rotation: Rotation = home) {
     })
   }
 
-  type Path = { commands: PathCommand[]; dashed: boolean }
   const { stream, take } = trace(projection)
-  const paths = new WeakMap<Voyage, Path[]>()
+  const legs = new Map<string, Leg>()
+  const paths = new WeakMap<Voyage, Set<Leg>>()
   function routePaths(v: Voyage) {
     const cached = paths.get(v)
     if (cached) return cached
-    const solid: PathCommand[] = [],
-      approx: PathCommand[] = []
+    const result = new Set<Leg>()
     v.route.forEach((to, i) => {
       const from = v.route[i - 1]
       if (!from || to.break_before || (from.lon === to.lon && from.lat === to.lat)) return
-      const path = from.approximate || to.approximate || to.call_no > from.call_no + 1 ? approx : solid
-      stream.lineStart()
-      stream.point(from.lon, from.lat)
-      stream.point(to.lon, to.lat)
-      stream.lineEnd()
-      path.push(...take())
+      // Project both directions from the same endpoint so dash placement is
+      // independent of which voyage was viewed first.
+      const dashed = from.approximate || to.approximate || to.call_no > from.call_no + 1
+      const forward = from.lon < to.lon || (from.lon === to.lon && from.lat < to.lat)
+      const [a, b] = forward ? [from, to] : [to, from]
+      const key = locationKey(a) + '/' + locationKey(b) + '/' + dashed
+      let leg = legs.get(key)
+      if (!leg) {
+        stream.lineStart()
+        stream.point(a.lon, a.lat)
+        stream.point(b.lon, b.lat)
+        stream.lineEnd()
+        leg = { commands: take(), dashed }
+        legs.set(key, leg)
+      }
+      if (leg.commands.length) result.add(leg)
     })
-    const result = [solid, approx]
-      .filter(path => path.length)
-      .map(path => ({ commands: path, dashed: path === approx }))
     paths.set(v, result)
     return result
   }
@@ -208,6 +216,44 @@ function clipSegment([x, y]: XY, [u, v]: XY, size: Size): XY | null {
   return start < end ? [start, end] : null
 }
 
+function clipLeg({ commands, dashed }: Leg, size: Size, camera: Camera) {
+  let last: XY | undefined
+  let drawing = false,
+    distance = 0
+  const path: PathCommand[] = []
+  for (const cmd of commands) {
+    if (cmd.kind !== 'M' && cmd.kind !== 'L') continue
+    const p = screen([cmd.x, cmd.y], camera)
+    if (cmd.kind === 'M' || !last) {
+      drawing = false
+      distance = 0
+      last = p
+      continue
+    }
+    const [x, y] = last
+    const dx = p[0] - x,
+      dy = p[1] - y
+    const length = dashed ? Math.hypot(dx, dy) : 0
+    const range = clipSegment(last, p, size)
+    if (range) {
+      const [start, end] = range
+      const from: XY = [x + start * dx, y + start * dy]
+      const to: XY = [x + end * dx, y + end * dy]
+      if (!drawing) {
+        // Start up to one dash cycle earlier, still in the hidden margin,
+        // so the visible dashes stay anchored to the original leg.
+        const phase = length ? ((distance + start * length) % dashPeriod) / length : 0
+        path.push({ kind: 'M', x: from[0] - phase * dx, y: from[1] - phase * dy })
+      }
+      path.push({ kind: 'L', x: to[0], y: to[1] })
+    }
+    drawing = range?.[1] === 1
+    distance += length
+    last = p
+  }
+  return path
+}
+
 export function foreground(
   { project, routePaths }: Chart,
   size: Size,
@@ -216,66 +262,16 @@ export function foreground(
   focus: ReadonlySet<Voyage>,
 ) {
   const markers = new Map<string, Marker>()
-  // Draw highlighted routes last without changing the order of overlapping hits.
-  const base: Fragment[] = []
-  const bold: Fragment[] = []
+  const legs = new Map<Leg, number[]>()
   for (const [index, voyage] of rows.entries()) {
     const active = focus.has(voyage)
-    const strokes: ReturnType<typeof draw_path>[] = []
-    for (const { commands, dashed } of routePaths(voyage)) {
-      let last: XY | undefined
-      let drawing = false,
-        distance = 0
-      const path: PathCommand[] = []
-      for (const cmd of commands) {
-        if (cmd.kind !== 'M' && cmd.kind !== 'L') continue
-        const p = screen([cmd.x, cmd.y], camera)
-        if (cmd.kind === 'M' || !last) {
-          drawing = false
-          distance = 0
-          last = p
-          continue
-        }
-        const [x, y] = last
-        const dx = p[0] - x,
-          dy = p[1] - y
-        const length = dashed ? Math.hypot(dx, dy) : 0
-        const range = clipSegment(last, p, size)
-        if (range) {
-          const [start, end] = range
-          const from: XY = [x + start * dx, y + start * dy]
-          const to: XY = [x + end * dx, y + end * dy]
-          if (!drawing) {
-            // Start up to one dash cycle earlier, still in the hidden margin,
-            // so the visible dashes stay anchored to the original leg.
-            const phase = length ? ((distance + start * length) % dashPeriod) / length : 0
-            path.push({ kind: 'M', x: from[0] - phase * dx, y: from[1] - phase * dy })
-          }
-          path.push({ kind: 'L', x: to[0], y: to[1] })
-        }
-        drawing = range?.[1] === 1
-        distance += length
-        last = p
-      }
-      if (!path.length) continue
-      strokes.push(
-        draw_path(path, {
-          stroke: active ? routeAccent : routeGray,
-          fill: 'none',
-          stroke_width: active ? 2.8 : 1.4,
-          stroke_dasharray: dashed ? dash : undefined,
-          opacity: active ? 1 : focus.size || rows.length > 130 ? 0.48 : 0.82,
-          stroke_linecap: 'round',
-        }),
-      )
-    }
-    // One target covers all solid and dashed sections of this voyage.
-    if (strokes.length) {
-      const layer = active ? bold : base
-      layer.push(make_fragment({ size, draw: strokes, hit: { id: 'route', index } }))
+    for (const leg of routePaths(voyage)) {
+      const indices = legs.get(leg)
+      if (indices) indices.push(index)
+      else legs.set(leg, [index])
     }
     for (const point of voyage.route) {
-      const key = point.lon + ',' + point.lat
+      const key = locationKey(point)
       let marker = markers.get(key)
       if (!marker) {
         const xy = project(point.lon, point.lat)
@@ -290,13 +286,42 @@ export function foreground(
     }
   }
 
+  // Each visible leg has one stroke and one hit target for all its voyages.
+  const lines = []
+  const routeHits: number[][] = []
+  for (const [leg, indices] of legs) {
+    const path = clipLeg(leg, size, camera)
+    if (!path.length) continue
+    const active = indices.some(i => focus.has(rows[i]))
+    lines.push({ path, dashed: leg.dashed, index: routeHits.length, active })
+    routeHits.push(indices)
+  }
+
+  // Only fade the surroundings if the highlighted voyage is visible.
   const dots = Array.from(markers.values())
+  const focused = lines.some(l => l.active) || dots.some(m => m.active)
   const layers: Fragment[] = []
   const batches = new Map<string, Marker[]>()
   for (const active of [false, true]) {
+    const color = active ? routeAccent : routeGray
+    const routes = lines.filter(l => l.active === active)
+    if (routes.length) {
+      const draw = routes.map(({ path, dashed }) =>
+        draw_path(path, {
+          stroke: color,
+          fill: 'none',
+          stroke_width: active ? 2.8 : 1.1,
+          stroke_dasharray: dashed ? dash : undefined,
+          opacity: active ? 1 : focused ? 0.18 : 0.5,
+          stroke_linecap: 'round',
+        }),
+      )
+      const hit_indices = routes.map(route => route.index)
+      layers.push(make_fragment({ size, draw, hit: { id: 'route' }, hit_indices }))
+    }
+
     const group = dots.filter(m => m.active === active)
     const style = active ? highlightedDot : dot
-    const color = active ? routeAccent : focus.size ? '#99958b' : routeGray
     function points(list: Marker[], fill: string) {
       if (!list.length) return
       const id = 'ports-' + batches.size
@@ -313,6 +338,7 @@ export function foreground(
             points: list.map(({ at: [x, y] }) => [px(x), px(y)] as const),
             fill,
             stroke: color,
+            opacity: focused && !active ? 0.38 : 1,
             stroke_width: px(style.stroke),
           }),
         ),
@@ -330,9 +356,9 @@ export function foreground(
   }
   const fragment = make_fragment({
     size,
-    children: [...base, ...bold, ...layers].map(f => place_fragment(f)),
+    children: layers.map(f => place_fragment(f)),
   })
-  return { fragment, dots, rows, batches }
+  return { fragment, dots, rows, batches, routeHits, focused }
 }
 
 export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, at: XY, tolerance: number) {
@@ -348,12 +374,14 @@ export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, 
         })
         .sort((a, b) => a.distance - b.distance || a.marker.index - b.marker.index)
         .map(hit => hit.marker)
-  // Highlighting changes paint order. Keep the chooser in catalogue order.
-  const voyages = points.length
-    ? [...new Set(points.flatMap(marker => marker.hits.map(hit => hit.voyage)))]
-    : hits
-        .filter(hit => hit.id === 'route' && hit.distance < tolerance * 0.6)
-        .sort((a, b) => a.index! - b.index!)
-        .map(hit => scene.rows[hit.index!])
+  if (points.length) {
+    const voyages = new Set(points.flatMap(marker => marker.hits.map(hit => hit.voyage)))
+    return { points, voyages: [...voyages] }
+  }
+  // Adjacent legs can hit the same voyage. Keep each match once in catalogue order.
+  const indices = hits
+    .filter(hit => hit.id === 'route' && hit.distance < tolerance * 0.6)
+    .flatMap(hit => scene.routeHits[hit.index!])
+  const voyages = [...new Set(indices)].sort((a, b) => a - b).map(index => scene.rows[index])
   return { points, voyages }
 }

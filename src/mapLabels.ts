@@ -138,7 +138,12 @@ const callBadge = cached(
 // Only regional headings scale continuously with the viewport.
 const country = placeNames(12, '#816b4b', {}, 0.085)
 function ports(portSize: number) {
-  return { portSize, port: placeNames(portSize, '#625f58'), activePort: placeNames(portSize, '#822f19') }
+  return {
+    portSize,
+    port: placeNames(portSize, '#625f58'),
+    mutedPort: placeNames(portSize, '#625f58', { opacity: 0.5 }),
+    activePort: placeNames(portSize, '#822f19'),
+  }
 }
 const smallPorts = ports(12)
 const largePorts = ports(14)
@@ -327,6 +332,7 @@ export function annotate(
     return true
   }
 
+  const port = routes.focused ? text.mutedPort : text.port
   const candidates = dots
     .map(marker => ({ marker, rank: portRank(marker.hits[0].point.name) }))
     .sort((a, b) => a.rank - b.rank)
@@ -344,7 +350,7 @@ export function annotate(
       // If even the anchor is blocked, skip shaping an invisible port name.
       const half = text.portSize / 2
       if (!glyphs && !fits(x, y + dy * half, 0, half)) continue
-      glyphs ??= marker.active ? text.activePort(name) : text.port(name)
+      glyphs ??= marker.active ? text.activePort(name) : port(name)
       if (label(name, glyphs, [x, y], marker, position)) {
         placements.set(key, { position, scale: cam.scale, selected })
         break

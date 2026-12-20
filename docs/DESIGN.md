@@ -236,7 +236,9 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
 2. **Voyages.** Stream each mapped call and each nonzero link without a break
    through Gum’s fitted projection in `[lon, lat]` order. Keep separate
    subpaths at the horizon so hits never cross an invisible section.
-   Cache each voyage’s projected legs until the globe rotates.
+   Cache each voyage’s projected legs until the globe rotates. Draw shared
+   legs once per line style, including return trips over the same link.
+   Keep every matching voyage available in the picker.
    Clip segments to the viewport with a 16-pixel margin before
    drawing and hit testing. Preserve dash spacing across hidden sections.
    Add calls with `Points` grouped by style, including isolated visits.
@@ -250,9 +252,10 @@ for adapted locations and keep each `location_source` available.
   All 2,875 mapped calls in this build are approximate. Only
   23 of 938 legs have single-day departure and arrival readings in order.
   Avoid moving ship markers or inferred tracks.
-- Draw routes and calls in gray. Hovering a route, port or list entry
-  highlights matching voyages in rust with thicker map strokes. Use color
-  alone to highlight port names. Keep list titles at the same weight.
+- Draw thin, translucent gray routes and gray calls. Hovering a route, port
+  or list entry highlights matching voyages in rust with thicker strokes.
+  When a highlight is visible, fade other routes, calls and port names.
+  Keep label positions and list title weights steady on hover.
   Give keyboard focus the same effect. Keep the selected voyage highlighted
   with numbered calls except while previewing another voyage in the picker.
 - Group coincident points for display, retaining every voyage ID and call
