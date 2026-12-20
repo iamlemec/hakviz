@@ -41,8 +41,11 @@ def mapped_calls(stops):
 def extract(db, coverage):
     calls = defaultdict(list)
     for call in rows(db, """
-        SELECT c.* EXCLUDE (suggestion), p.name, p.kind, p.location_source, p.longitude, p.latitude
+        SELECT c.* EXCLUDE (suggestion), p.name, p.place_type, p.longitude, p.latitude,
+               nullif(concat_ws(' | ', p.location_source, a.location_source), '') AS location_source,
+               a.longitude AS area_lon, a.latitude AS area_lat, a.notes AS area_notes
         FROM calls c LEFT JOIN places p USING (place_id)
+        LEFT JOIN areas a USING (place_id)
         ORDER BY c.voyage_id, c.call_no
     """):
         calls[call.pop("voyage_id")].append(call)
@@ -64,18 +67,30 @@ def extract(db, coverage):
         for point, (call, start_line) in zip(points, mapped):
             n = call["call_no"]
             require(point["lon"] == call["longitude"] and point["lat"] == call["latitude"]
-                    and point["approximate"] == (call["kind"] == "area")
+                    and point["approximate"] is True
                     and point["break_before"] == ((key, n) not in legs), f"wrong point at {key}.{n}")
             # Validate the source leg above before applying the map's continuity rule.
             point["break_before"] = start_line
             point.update({k: call[k] for k in ["call_no", "name", *EVENTS]})
-        index.append(dict(voyage_id=str(key), route=points, **{k: row[k] for k in FIELDS}))
+        entry = dict(voyage_id=str(key), route=points, **{k: row[k] for k in FIELDS})
+        # The map merges centers with points by call number after source validation.
+        for call in stops:
+            lon, lat = call.pop("area_lon"), call.pop("area_lat")
+            if lon is not None:
+                require(call["place_type"] == "area" and call["longitude"] is None and lat is not None,
+                        f"invalid area at {key}.{call['call_no']}")
+                area = {k: call[k] for k in ["call_no", "name", "place_type", *EVENTS]}
+                entry.setdefault("areas", []).append(dict(area, lon=lon, lat=lat))
+            if not call["area_notes"]:
+                del call["area_notes"]
+        index.append(entry)
         records.append(dict(voyage, voyage_id=str(key), calls=stops))
 
     require(not details and not calls, "unpaired records")
     counts = dict(voyages=len(index), calls=sum(v["call_count"] for v in index),
                   with_points=sum(bool(v["route"]) for v in index),
                   mapped_calls=sum(len(v["route"]) for v in index), legs=len(legs),
+                  areas=db.execute("SELECT count(*) FROM areas").fetchone()[0],
                   places=db.execute("SELECT count(*) FROM places").fetchone()[0],
                   date_conflicts=sum(v["date_conflict"] for v in index))
     for basis in ("partial", "endpoints", "undated"):

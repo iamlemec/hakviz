@@ -120,7 +120,7 @@ function placeNames(size: number, color: string, style: TextOptions = {}, spacin
 
 const badgeSize = 21
 const portGap = 4 // CSS pixels from the symbol edge to the name, including its halo.
-function callBadge(inverted: boolean) {
+function callBadge(inverted: boolean, area = false) {
   const rust = '#90351e'
   return cached(
     children =>
@@ -132,7 +132,7 @@ function callBadge(inverted: boolean) {
         background: inverted ? '#fff' : rust,
         border_color: inverted ? rust : '#fff6df',
         border_width: px(1),
-        border_radius: px(badgeSize / 2),
+        border_radius: px(area ? 5 : badgeSize / 2),
         children: new Text({
           font_family: 'Map Inter',
           font_size: px(11),
@@ -145,6 +145,8 @@ function callBadge(inverted: boolean) {
 }
 const normalBadge = callBadge(false)
 const invertedBadge = callBadge(true)
+const areaBadge = callBadge(false, true)
+const invertedAreaBadge = callBadge(true, true)
 
 // Only regional headings scale continuously with the viewport.
 const country = placeNames(12, '#816b4b', {}, 0.085)
@@ -260,7 +262,12 @@ function portSymbols(dots: Marker[], selected?: Voyage, hoveredCall?: number) {
     } else groups.push({ at: marker.at, nums, markers: [marker] })
   }
   for (const { at, nums, markers } of groups) {
-    const render = hoveredCall !== undefined && nums.includes(hoveredCall) ? invertedBadge : normalBadge
+    const inverted = hoveredCall !== undefined && nums.includes(hoveredCall)
+    // A shared badge follows the highlighted call when points and areas overlap.
+    const area = inverted
+      ? selected.visits.find(v => v.call_no === hoveredCall)?.place_type === 'area'
+      : markers.every(m => m.area)
+    const render = inverted ? (area ? invertedAreaBadge : invertedBadge) : (area ? areaBadge : normalBadge)
     const badge = with_hit(render(nums.join('·')), { id: 'badge', index: markers[0].index, area: 'bounds' })
     const { width, height } = badge.size
     const symbol = { at, radius: height / 2, halfLine: (width - height) / 2 }

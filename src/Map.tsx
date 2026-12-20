@@ -31,7 +31,12 @@ function fit(size: Size, chart: Chart, points: Visit[]) {
   if (!xy.length) return center(size)
   const width = Math.max(1, ...xy.map(([x]) => 2 * Math.abs(x - globeRadius)))
   const height = Math.max(1, ...xy.map(([, y]) => 2 * Math.abs(y - globeRadius)))
-  const scale = clamp(Math.min((size.width - 110) / width, (size.height - 132) / height), worldScale(size), 7)
+  const maxScale = points.every(p => p.place_type === 'area') ? 3.5 : 7
+  const scale = clamp(
+    Math.min((size.width - 110) / width, (size.height - 132) / height),
+    worldScale(size),
+    maxScale,
+  )
   return center(size, scale)
 }
 
@@ -145,8 +150,8 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     setPicker(null)
   }, [rows, selected])
   useEffect(() => {
-    if (locate?.voyage.route.length && size.width) {
-      const points = locate.point ? [locate.point] : locate.voyage.route
+    if (locate?.voyage.visits.length && size.width) {
+      const points = locate.point ? [locate.point] : locate.voyage.visits
       const next = createChart(face(points))
       commit(fit(size, next, points), next)
       if (window.matchMedia('(max-width:840px)').matches) host.current?.scrollIntoView({ block: 'start' })
@@ -288,7 +293,8 @@ function Picker({
     points,
     voyages,
   } = hit
-  const name = points[0]?.hits[0].point.name
+  const marker = hit.badge ?? points[0]
+  const name = marker?.hits[0].point.name
   // Keep the entire number bubble visible, even at the bottom of the map.
   const badgeY = open ? undefined : hit.badge?.at[1]
   const vertical = badgeY === undefined
@@ -307,7 +313,10 @@ function Picker({
         if (e.key === 'Escape') close()
       }}
     >
-      <strong>{name ?? (voyages.length === 1 ? shortName(voyages[0]) : 'Overlapping routes')}</strong>
+      <strong>
+        {name ?? (voyages.length === 1 ? shortName(voyages[0]) : 'Overlapping routes')}
+        {marker?.area && ' · area'}
+      </strong>
       {!open ? (
         <div>
           {voyages.length > 1 ? voyages.length + ' voyages' : name ? shortName(voyages[0]) : voyages[0].title}
@@ -339,7 +348,7 @@ function Picker({
                   .filter(h => h.voyage === v)
                   .map(({ point }) => (
                     <small key={point.call_no}>
-                      {point.call_no}. {point.name}
+                      {point.call_no}. {point.name}{point.place_type === 'area' && ' · area'}
                     </small>
                   )),
               )}

@@ -1,4 +1,4 @@
-import { LayoutPass, draw_path, make_fragment, place_fragment, px, Points } from '@gum-jsx/core'
+import { LayoutPass, draw_path, make_fragment, place_fragment, px, Points, Rect } from '@gum-jsx/core'
 import type { Fragment, PathCommand, Picker, Size } from '@gum-jsx/core'
 import { create_geo_projection, type GeoView } from '@gum-jsx/maps'
 import { indexTerrain, globeCap } from './terrain'
@@ -9,7 +9,7 @@ import type { Voyage, Visit } from './catalogue'
 export type XY = [number, number]
 export type Camera = { x: number; y: number; scale: number }
 export type Hit = { voyage: Voyage; point: Visit }
-export type Marker = { index: number; at: XY; hits: Hit[]; active: boolean }
+export type Marker = { index: number; at: XY; hits: Hit[]; active: boolean; area: boolean }
 export const globeRadius = 450
 export type Chart = ReturnType<typeof createChart>
 
@@ -43,7 +43,7 @@ const margin = 16 // Keep strokes, hit targets and polygon closing edges outside
 
 type Extent = [XY, XY]
 type GeoProjection = ReturnType<typeof create_geo_projection>
-type Leg = { commands: PathCommand[]; dashed: boolean }
+type Leg = PathCommand[]
 const locationKey = (point: Visit) => point.lon + ',' + point.lat
 
 // Convert Gum's clipped projection stream into drawing commands. The stream
@@ -158,25 +158,24 @@ export function createChart(rotation: Rotation = home) {
     const cached = paths.get(v)
     if (cached) return cached
     const result = new Set<Leg>()
-    v.route.forEach((to, i) => {
-      const from = v.route[i - 1]
+    v.visits.forEach((to, i) => {
+      const from = v.visits[i - 1]
       if (!from || (from.lon === to.lon && from.lat === to.lat)) return
       // Project both directions from the same endpoint so dash placement is
       // independent of which voyage was viewed first.
-      const dashed = to.break_before || from.approximate || to.approximate || to.call_no > from.call_no + 1
       const forward = from.lon < to.lon || (from.lon === to.lon && from.lat < to.lat)
       const [a, b] = forward ? [from, to] : [to, from]
-      const key = locationKey(a) + '/' + locationKey(b) + '/' + dashed
+      const key = locationKey(a) + '/' + locationKey(b)
       let leg = legs.get(key)
       if (!leg) {
         stream.lineStart()
         stream.point(a.lon, a.lat)
         stream.point(b.lon, b.lat)
         stream.lineEnd()
-        leg = { commands: take(), dashed }
+        leg = take()
         legs.set(key, leg)
       }
-      if (leg.commands.length) result.add(leg)
+      if (leg.length) result.add(leg)
     })
     paths.set(v, result)
     return result
@@ -186,12 +185,12 @@ export function createChart(rotation: Rotation = home) {
 
 const routeGray = '#706f6b'
 const routeAccent = '#922f19'
+const dashes = [5, 4]
+const dashPeriod = dashes[0] + dashes[1]
 const dot = { size: 7, stroke: 1.5 }
 const highlightedDot = { size: 10, stroke: 2.2 }
 export const dotRadius = (dot.size + dot.stroke) / 2
 export const highlightedDotRadius = (highlightedDot.size + highlightedDot.stroke) / 2
-const dash = [5, 4]
-const dashPeriod = dash[0] + dash[1]
 
 // Intersect the segment's x and y intervals in parameter space. Both
 // endpoints can be outside even when a leg crosses the entire pane.
@@ -216,7 +215,7 @@ function clipSegment([x, y]: XY, [u, v]: XY, size: Size): XY | null {
   return start < end ? [start, end] : null
 }
 
-function clipLeg({ commands, dashed }: Leg, size: Size, camera: Camera) {
+function clipLeg(commands: Leg, size: Size, camera: Camera) {
   let last: XY | undefined
   let drawing = false,
     distance = 0
@@ -233,7 +232,7 @@ function clipLeg({ commands, dashed }: Leg, size: Size, camera: Camera) {
     const [x, y] = last
     const dx = p[0] - x,
       dy = p[1] - y
-    const length = dashed ? Math.hypot(dx, dy) : 0
+    const length = Math.hypot(dx, dy)
     const range = clipSegment(last, p, size)
     if (range) {
       const [start, end] = range
@@ -270,15 +269,16 @@ export function foreground(
       if (indices) indices.push(index)
       else legs.set(leg, [index])
     }
-    for (const point of voyage.route) {
-      const key = locationKey(point)
+    for (const point of voyage.visits) {
+      const area = point.place_type === 'area'
+      const key = locationKey(point) + (area ? '/area' : '')
       let marker = markers.get(key)
       if (!marker) {
         const xy = project(point.lon, point.lat)
         if (!xy) continue
         const at = screen(xy, camera)
         if (at[0] < -15 || at[1] < -15 || at[0] > size.width + 15 || at[1] > size.height + 15) continue
-        marker = { index: markers.size, at, hits: [], active: false }
+        marker = { index: markers.size, at, hits: [], active: false, area }
         markers.set(key, marker)
       }
       marker.hits.push({ voyage, point })
@@ -293,7 +293,7 @@ export function foreground(
     const path = clipLeg(leg, size, camera)
     if (!path.length) continue
     const active = indices.some(i => focus.has(rows[i]))
-    lines.push({ path, dashed: leg.dashed, index: routeHits.length, active })
+    lines.push({ path, index: routeHits.length, active })
     routeHits.push(indices)
   }
 
@@ -306,12 +306,12 @@ export function foreground(
     const color = active ? routeAccent : routeGray
     const routes = lines.filter(l => l.active === active)
     if (routes.length) {
-      const draw = routes.map(({ path, dashed }) =>
+      const draw = routes.map(({ path }) =>
         draw_path(path, {
           stroke: color,
           fill: 'none',
           stroke_width: active ? 2.8 : 1.1,
-          stroke_dasharray: dashed ? dash : undefined,
+          stroke_dasharray: dashes,
           opacity: active ? 1 : focused ? 0.18 : 0.5,
           stroke_linecap: 'round',
         }),
@@ -322,7 +322,7 @@ export function foreground(
 
     const group = dots.filter(m => m.active === active)
     const style = active ? highlightedDot : dot
-    function points(list: Marker[], fill: string) {
+    function points(list: Marker[], fill: string, area = false) {
       if (!list.length) return
       const id = 'ports-' + batches.size
       batches.set(id, list)
@@ -335,6 +335,7 @@ export function foreground(
             height: px(size.height),
             space: 'local',
             point_size: px(style.size),
+            shape: area ? new Rect({ border_radius: px(1.6) }) : undefined,
             points: list.map(({ at: [x, y] }) => [px(x), px(y)] as const),
             fill,
             stroke: color,
@@ -345,14 +346,10 @@ export function foreground(
       )
     }
 
-    points(
-      group.filter(m => m.hits.every(h => h.point.approximate)),
-      '#fff5db',
-    )
-    points(
-      group.filter(m => m.hits.some(h => !h.point.approximate)),
-      color,
-    )
+    const precise = (m: Marker) => m.hits.some(h => h.point.place_type !== 'area' && !h.point.approximate)
+    points(group.filter(m => m.area), '#f1e3c7', true)
+    points(group.filter(m => !m.area && !precise(m)), '#fff5db')
+    points(group.filter(precise), color)
   }
   const fragment = make_fragment({
     size,

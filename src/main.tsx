@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react'
 import {
@@ -89,8 +90,8 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
           </p>
           <h3>Reading the map</h3>
           <p>
-            Lines connect mapped calls in the order shown. Dashes indicate gaps, uncertain order,
-            skipped stops or approximate locations. Hollow circles mark approximate places.
+            Dashed lines connect mapped calls in itinerary order. They can span gaps or uncertain
+            passages. Circles mark points. Squares mark approximate area centers.
             The itinerary highlights arrival and departure dates that overlap the selected period.
           </p>
           <p>
@@ -158,7 +159,7 @@ function Filters({ q, update, close }: { q: Query; update: Update; close: () => 
           </div>
         </div>
         <p id="mapped-help">
-          Each visit to a mapped place counts, including return visits. Set to 0 to include unmapped voyages.
+          Mapped points, areas and return visits count. Set to 0 to include unmapped voyages.
         </p>
         <footer className="flex justify-between items-center">
           <button
@@ -200,7 +201,7 @@ function List({
   const [filters, open] = useState(false)
   const [limit, show] = useState(50)
   const list = useRef<HTMLDivElement>(null)
-  const mapped = rows.filter(v => v.route.length).length
+  const mapped = rows.filter(v => v.visits.length).length
   useEffect(() => {
     show(50)
     list.current?.scrollTo(0, 0)
@@ -219,7 +220,7 @@ function List({
         </div>
         <p>
           {mapped.toLocaleString('en-US')} mapped <b>·</b> {(rows.length - mapped).toLocaleString('en-US')}{' '}
-          without points
+          unmapped
         </p>
         <div className="search flex items-center gap-2">
           <Search size={17} />
@@ -283,7 +284,7 @@ function List({
                     <span className="meta">
                       {v.record_scope === 'fleet' ? 'Fleet' : 'Vessel'} <b>·</b>{' '}
                       {v.call_count
-                        ? v.route.length +
+                        ? v.visits.length +
                           ' of ' +
                           v.call_count +
                           (v.call_count === 1 ? ' call' : ' calls') +
@@ -400,7 +401,7 @@ function RecordPanel({
         <button ref={back} className="link" onClick={() => update({ id: undefined })}>
           <ArrowLeft size={16} /> Voyages
         </button>
-        {!!v.route.length && (
+        {!!v.visits.length && (
           <button className="link" onClick={() => locate()}>
             <Maximize size={15} /> Fit voyage
           </button>
@@ -440,13 +441,14 @@ function RecordPanel({
             <h3>
               Itinerary{' '}
               <span>
-                {v.route.length} of {v.call_count} mapped
+                {v.visits.length} of {v.call_count} mapped
               </span>
             </h3>
             {!record.calls.length && <p>No calls recorded.</p>}
             <ol className="calls">
               {record.calls.map((c, i, calls) => {
-                const point = v.route.find(pt => pt.call_no === c.call_no)
+                const point = v.visits.find(pt => pt.call_no === c.call_no)
+                const area = c.place_type === 'area'
                 const previous = calls[i - 1]
                 return (
                   <li
@@ -466,18 +468,23 @@ function RecordPanel({
                       onFocus={() => previewCall(c.call_no)}
                       onBlur={() => previewCall()}
                       onClick={() => locate(point)}
-                      title={point ? 'Locate call' : undefined}
+                      title={point ? (area ? 'Show approximate area center' : 'Locate call') : undefined}
                     >
                       <span>{c.call_no}</span>
                       {c.label}
                     </button>
                     <div>
-                      {point && (
+                      {area ? (
+                        <small title={c.area_notes}>
+                          <Square size={11} /> {c.name} · {point ? 'area' : 'area, location uncertain'}
+                        </small>
+                      ) : point ? (
                         <small>
                           <MapPin size={11} /> {point.name}
                         </small>
+                      ) : (
+                        <small>{c.name ? c.name + ' · no coordinates' : c.match_status}</small>
                       )}
-                      {!point && <small>{c.name ? c.name + ' · no coordinates' : c.match_status}</small>}
                       {(['arrival', 'departure'] as const).map(kind => {
                         const text = c[`${kind}_text`]
                         const lo = c[`${kind}_min`],

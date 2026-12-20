@@ -37,7 +37,9 @@ Hover over it to see how many voyages overlap it.
 The atlas shows voyages with at least **2 mapped calls** by default.
 In **Filters**, set **Minimum mapped calls** to **1** to include voyages
 with a single mapped visit or **0** to include unmapped voyages too.
-Return visits count separately.
+Return visits count separately. Circles mark points. Rounded squares mark
+the approximate centers of broad areas. Both count toward the filter.
+Dashed lines connect all mapped calls in itinerary order.
 
 The isometric globe opens facing the North Atlantic. Drag left or right to
 change longitude and up or down to change latitude. North stays up. Scroll

@@ -6,7 +6,7 @@ in the browser. Fetch the full catalogue entry and citations when someone
 selects a voyage.
 
 **Which voyages could have been underway on 1 June 1590?** The current
-extract gives 15 possible matches. Ten have mapped calls. Three have dates
+extract gives 12 possible matches. Eleven have mapped calls. Three have dates
 that bracket the day even under the narrowest reading of their endpoints.
 None has a mapped arrival or departure dated to that day.
 
@@ -47,7 +47,7 @@ can recur on different voyages and most records have no ship name.
 For example, selecting **Hopewell** (8390) on 1 April 1590 highlights the
 reported arrival at “Santa Cruz road off Barbary” (Agadir roadstead). On
 1 June the same voyage still matches, with no highlighted call. Its 17 calls
-include 10 points and two visits to Plymouth.
+include 12 points and two visits to Plymouth.
 
 ## Date rules
 
@@ -95,7 +95,7 @@ finished build in place. Keep generated files in ignored `public/data/`.
 | --- | --- |
 | `build.json` | Require schema version 2. Carry the build date, run and coverage into the index. |
 | `voyages.parquet` | One row per voyage, including the ordered `route`. Sort by `first_key NULLS LAST, voyage_id`. |
-| `voyages.duckdb` (read-only) | Supply the original calls, place names, event bounds, geographic sources and voyage notes. |
+| `voyages.duckdb` (read-only) | Supply the original calls, place names, area centers, event bounds, geographic sources and voyage notes. |
 
 Parquet omits call numbers. For each voyage, pair route entries by position
 with `points` sorted by `call_no`. Check lengths, coordinates and precision.
@@ -120,7 +120,10 @@ decimal strings.
   `first_key`, `last_key`, `time_basis`, `date_conflict`, start and end
   `_min` and `_max`, `call_count` and `route`. Each point carries `lon`,
   `lat`, `approximate`, `break_before`, `call_no`, place `name` and arrival
-  and departure `_min` and `_max`. Mapped count is `route.length`.
+  and departure `_min` and `_max`. The optional `areas` list carries centered
+  calls with `place_type: "area"`, coordinates, number, name and event bounds.
+  Merge both lists by call number for search, counts, markers, lines and fitting.
+  Only `route` supplies the source build’s mapped call counts.
 - `pages` lists content-hashed detail filenames. For original zero-based row
   `i`, fetch `pages[Math.floor(i / pageSize)]` and look up the voyage by ID.
   Each page holds full voyage rows with all calls in order, including
@@ -164,9 +167,9 @@ prefix for the first `first_key > hi`, scan earlier rows and discard those
 with `last_key < lo`. Apply the search and mapped call minimum and inspect points
 only for survivors. Return row numbers and matching call numbers. Cost is
 `O(log n + k + p)` for `k` candidate rows and `p` retained points. Even the
-widest dated search here visits only 1,864 rows and 2,149 points.
+widest dated search here visits only 1,864 rows and 4,093 mapped calls.
 
-Start the timeline at 1500–1599, where 1,655 voyages overlap. Derive the
+Start the timeline at 1500–1599, where 1,653 voyages overlap. Derive the
 full extent from the data (590 BCE–1879 CE in this build). Keep the visible
 window separate from the selected dates. Zoom around the pointer or selection.
 Clicking the timeline or tabbing to it gives it keyboard focus. Left and
@@ -240,7 +243,7 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
    through Gum’s fitted projection in `[lon, lat]` order. Keep separate
    subpaths at the horizon so hits never cross an invisible section.
    Cache each voyage’s projected legs until the globe rotates. Draw shared
-   legs once per line style, including return trips over the same link.
+   legs once, including return trips over the same link.
    Keep every matching voyage available in the picker.
    Clip segments to the viewport with a 16-pixel margin before
    drawing and hit testing. Preserve dash spacing across hidden sections.
@@ -249,11 +252,10 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
 Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 for adapted locations and keep each `location_source` available.
 
-- Link mapped calls in order. Use dashed links if either end is approximate,
-  the line skips calls without coordinates or `break_before` is set.
-- Use hollow circles for areas and solid dots for sites.
-  All 2,875 mapped calls in this build are approximate. Only
-  23 of 938 legs have single-day departure and arrival readings in order.
+- Use the same dashed line between successive mapped calls in itinerary
+  order, including area centers and links across gaps.
+- Use hollow circles for approximate points and rounded squares for area
+  centers. Leave areas without centers in the itinerary with a note.
   Avoid moving ship markers or inferred tracks.
 - Draw thin, translucent gray routes and gray calls. Hovering a route, port
   or list entry highlights matching voyages in rust with thicker strokes.
@@ -318,19 +320,19 @@ These are reference counts for this build, never constants in the app.
 
 | Selection | Voyages | Mapped voyages | Mapped calls | Calls with a matching event |
 | --- | ---: | ---: | ---: | ---: |
-| 1590 | 60 | 35 | 69 | 9 |
-| 1 April 1590 | 15 | 10 | 26 | 1 |
-| 1 June 1590 | 15 | 10 | 26 | 0 |
-| 1585–1599 | 789 | 449 | 1,015 | 134 |
-| All dated | 1,864 | 992 | 2,149 | 294 |
+| 1590 | 57 | 47 | 104 | 11 |
+| 1 April 1590 | 12 | 11 | 36 | 1 |
+| 1 June 1590 | 12 | 11 | 36 | 0 |
+| 1585–1599 | 786 | 605 | 1,745 | 245 |
+| All dated | 1,864 | 1,443 | 4,093 | 560 |
 
-1. Check inclusive edges, nulls, 443 BCE (two matches, one mapped) and
+1. Check inclusive edges, nulls, 443 BCE (two matches, both mapped) and
    partial dates. Check that undated records stay out of timeline counts.
 2. Check the lines from call 6 to 8 on voyage 40 and from 2 to 7 on
-   Hopewell (8390). On Hart (18), check dashed links from 2 to 4 and then
-   through 5, 6 and 7. Verify the dashed line from 2 to 4 on 8359, the three
+   Hopewell (8390). On Hart (18), check consistent dashes through calls 2–7.
+   Verify the dashed line from 2 to 4 on 8359, the three
    connected points of 8930, repeated visits on 67 and the Pacific
-   crossing on 8364.
+   crossing on 8364. On 10313, check that a dashed line connects the two areas.
 3. Try a keyboard-only search, a shared link, a phone layout and a failed
    detail fetch. Scrub dates with the network disabled after loading.
 4. Compare the GPU and SVG views after rotation, zoom and resize. Force context
