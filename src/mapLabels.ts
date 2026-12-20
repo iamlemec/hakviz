@@ -120,20 +120,31 @@ function placeNames(size: number, color: string, style: TextOptions = {}, spacin
 
 const badgeSize = 21
 const portGap = 4 // CSS pixels from the symbol edge to the name, including its halo.
-const callBadge = cached(
-  children =>
-    new Box({
-      height: px(badgeSize),
-      min_width: px(badgeSize),
-      align: 'center',
-      padding: [px(3), 0],
-      background: '#90351e',
-      border_color: '#fff6df',
-      border_width: px(1),
-      border_radius: px(badgeSize / 2),
-      children: new Text({ font_family: 'Map Inter', font_size: px(11), color: '#fff', wrap: false, children }),
-    }),
-)
+function callBadge(inverted: boolean) {
+  const rust = '#90351e'
+  return cached(
+    children =>
+      new Box({
+        height: px(badgeSize),
+        min_width: px(badgeSize),
+        align: 'center',
+        padding: [px(3), 0],
+        background: inverted ? '#fff' : rust,
+        border_color: inverted ? rust : '#fff6df',
+        border_width: px(1),
+        border_radius: px(badgeSize / 2),
+        children: new Text({
+          font_family: 'Map Inter',
+          font_size: px(11),
+          color: inverted ? rust : '#fff',
+          wrap: false,
+          children,
+        }),
+      }),
+  )
+}
+const normalBadge = callBadge(false)
+const invertedBadge = callBadge(true)
 
 // Only regional headings scale continuously with the viewport.
 const country = placeNames(12, '#816b4b', {}, 0.085)
@@ -228,7 +239,7 @@ type Label = { x: number; y: number; halfWidth: number; halfHeight: number }
 // with a zero-length line. Both use the same screen-space label clearance.
 type SymbolBounds = { at: XY; radius: number; halfLine: number }
 
-function portSymbols(dots: Marker[], selected?: Voyage) {
+function portSymbols(dots: Marker[], selected?: Voyage, hoveredCall?: number) {
   // Hover grows the dot into the gap without displacing the name.
   const symbols = dots.map(({ at }) => ({ at, radius: dotRadius, halfLine: 0 }))
   const anchors = symbols.slice()
@@ -249,7 +260,8 @@ function portSymbols(dots: Marker[], selected?: Voyage) {
     } else groups.push({ at: marker.at, nums, markers: [marker] })
   }
   for (const { at, nums, markers } of groups) {
-    const badge = callBadge(nums.join('·'))
+    const render = hoveredCall !== undefined && nums.includes(hoveredCall) ? invertedBadge : normalBadge
+    const badge = with_hit(render(nums.join('·')), { id: 'badge', index: markers[0].index, area: 'bounds' })
     const { width, height } = badge.size
     const symbol = { at, radius: height / 2, halfLine: (width - height) / 2 }
     symbols.push(symbol)
@@ -285,12 +297,13 @@ export function annotate(
   text: ReturnType<typeof createMapText>,
   previous: ReadonlyMap<string, PortPlacement>,
   selected?: Voyage,
+  hoveredCall?: number,
 ) {
   const { dots, fragment } = routes
   const { size } = fragment
   const radius = globeRadius * cam.scale
   const pixelsPerDegree = chart.pixelsPerDegree(cam.scale)
-  const { symbols, anchors, badges } = portSymbols(dots, selected)
+  const { symbols, anchors, badges } = portSymbols(dots, selected, hoveredCall)
   const children: Placement[] = [place_fragment(fragment)]
   const occupied: Label[] = []
   const names = new Set<string>()

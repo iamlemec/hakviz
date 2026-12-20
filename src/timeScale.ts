@@ -67,7 +67,7 @@ export function fit(p: Period, extent: Span, initial = false) {
   if (initial && year(p.hi) < century + 100 && !p.from.includes('-') && !p.to.includes('-')) {
     return timeScale(2, extent).windowAt(century)
   }
-  // Leave space on either side to grab both handles.
+  // Leave some context on either side of the selection.
   for (let i = levels.length - 1; i > 0; i--) {
     const scale = timeScale(i, extent)
     if (scale.index(p.hi) - scale.index(p.lo) + 1 <= 0.8 * scale.count) return scale.focus(p)

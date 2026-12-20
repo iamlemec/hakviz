@@ -8,6 +8,8 @@ import {
   Link2,
   MapPin,
   Maximize,
+  Minus,
+  Plus,
   Search,
   SlidersHorizontal,
   X,
@@ -27,16 +29,16 @@ import { loadMapFonts } from './mapLabels'
 import { Timeline, Dialog } from './Timeline'
 import './style.css'
 
-const defaults: Query = { period: period('1590'), mode: 'possible', search: '', mapped: false }
+const defaults: Query = { period: period('1590'), search: '', minMappedCalls: 2 }
 function readQuery(): Query {
   const params = new URLSearchParams(location.search)
-  const mode = params.get('view')
   const from = params.get('from') ?? '1590'
+  const mapped = params.get('mapped') ?? ''
+  const minimum = Number(mapped)
   try {
     return {
       period: period(from, params.get('to') ?? from),
-      mode: mode === 'between' || mode === 'undated' ? mode : 'possible',
-      mapped: params.get('mapped') === '1',
+      minMappedCalls: /^\d+$/.test(mapped) && Number.isSafeInteger(minimum) ? minimum : defaults.minMappedCalls,
       search: params.get('q') ?? '',
       id: params.get('voyage') ?? undefined,
     }
@@ -46,10 +48,9 @@ function readQuery(): Query {
 }
 function writeQuery(q: Query) {
   const params = new URLSearchParams({ from: q.period.from, to: q.period.to })
-  if (q.mode !== 'possible') params.set('view', q.mode)
   if (q.id) params.set('voyage', q.id)
   if (q.search) params.set('q', q.search)
-  if (q.mapped) params.set('mapped', '1')
+  if (q.minMappedCalls !== defaults.minMappedCalls) params.set('mapped', String(q.minMappedCalls))
   history.replaceState(null, '', '?' + params)
 }
 
@@ -88,14 +89,14 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
           </p>
           <h3>Reading the map</h3>
           <p>
-            Lines connect mapped calls in order, skipping stops without coordinates. A recorded gap or
-            uncertain order breaks the line. Hollow circles mark approximate places.
-            The itinerary highlights arrival and departure dates that
-            overlap the selected period.
+            Lines connect mapped calls in the order shown. Dashes indicate gaps, uncertain order,
+            skipped stops or approximate locations. Hollow circles mark approximate places.
+            The itinerary highlights arrival and departure dates that overlap the selected period.
           </p>
           <p>
-            A voyage can match on partial dates or between competing readings. Choose “Between endpoints” in
-            Filters for a narrower search. Even then the ship may have been in port.
+            The atlas starts with voyages that have at least two mapped calls. Lower the minimum in
+            Filters to include voyages with fewer mapped calls. A voyage can match on partial dates or
+            between competing readings, even when the ship was in port.
           </p>
           <h3>Sources</h3>
           <p>
@@ -113,56 +114,68 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
 
 type Update = (patch: Partial<Query>) => void
 function Filters({ q, update, close }: { q: Query; update: Update; close: () => void }) {
-  const [mode, setMode] = useState(q.mode)
-  const [mapped, setMapped] = useState(q.mapped)
+  const minimum = useRef<HTMLInputElement>(null)
   return (
     <Dialog title="Filter voyages" close={close}>
-      <fieldset>
-        <legend>Date evidence</legend>
-        {(
-          [
-            ['possible', 'Possible voyages', 'Any overlap with the reported dates, including partial dates.'],
-            [
-              'between',
-              'Between endpoints',
-              'Overlap with the latest start to earliest end, excluding conflicts.',
-            ],
-            ['undated', 'Undated', 'Only records without a usable date span.'],
-          ] as const
-        ).map(([key, title, desc]) => (
-          <label key={key} className="option">
-            <input type="radio" name="mode" checked={mode === key} onChange={() => setMode(key)} />
-            <span>
-              {title}
-              <small>{desc}</small>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <label className="option">
-        <input type="checkbox" checked={mapped} onChange={() => setMapped(!mapped)} />
-        Only voyages with mapped calls
-      </label>
-      <footer className="flex justify-between items-center">
-        <button
-          className="link"
-          onClick={() => {
-            update({ mode: 'possible', mapped: false })
-            close()
-          }}
-        >
-          Clear filters
-        </button>
-        <button
-          className="primary"
-          onClick={() => {
-            update({ mode, mapped })
-            close()
-          }}
-        >
-          Apply filters
-        </button>
-      </footer>
+      <form
+        onSubmit={e => {
+          e.preventDefault()
+          update({ minMappedCalls: minimum.current!.valueAsNumber })
+          close()
+        }}
+      >
+        <div className="minimum flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="mapped-calls">Minimum mapped calls</label>
+          <div className="call-stepper flex items-center">
+            <button
+              type="button"
+              className="icon"
+              aria-label="Decrease minimum mapped calls"
+              onClick={() => minimum.current!.stepDown()}
+            >
+              <Minus />
+            </button>
+            <input
+              ref={minimum}
+              id="mapped-calls"
+              type="number"
+              inputMode="numeric"
+              required
+              min={0}
+              max={Number.MAX_SAFE_INTEGER}
+              step={1}
+              defaultValue={q.minMappedCalls}
+              aria-describedby="mapped-help"
+            />
+            <button
+              type="button"
+              className="icon"
+              aria-label="Increase minimum mapped calls"
+              onClick={() => minimum.current!.stepUp()}
+            >
+              <Plus />
+            </button>
+          </div>
+        </div>
+        <p id="mapped-help">
+          Each visit to a mapped place counts, including return visits. Set to 0 to include unmapped voyages.
+        </p>
+        <footer className="flex justify-between items-center">
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              update({ minMappedCalls: 0 })
+              close()
+            }}
+          >
+            Clear filters
+          </button>
+          <button type="submit" className="primary">
+            Apply filters
+          </button>
+        </footer>
+      </form>
     </Dialog>
   )
 }
@@ -223,18 +236,11 @@ function List({
             </button>
           )}
         </div>
-        {(q.mapped || q.mode !== 'possible') && (
-          <div className="filters flex gap-2">
-            {q.mode !== 'possible' && (
-              <button onClick={() => update({ mode: 'possible' })}>
-                {q.mode === 'between' ? 'Between endpoints' : 'Undated'} <X size={12} />
-              </button>
-            )}
-            {q.mapped && (
-              <button onClick={() => update({ mapped: false })}>
-                Mapped only <X size={12} />
-              </button>
-            )}
+        {q.minMappedCalls > 0 && (
+          <div className="filters">
+            <button onClick={() => update({ minMappedCalls: 0 })}>
+              {q.minMappedCalls}+ mapped calls <X size={12} />
+            </button>
           </div>
         )}
       </div>
@@ -355,19 +361,20 @@ function RecordPanel({
   q,
   update,
   locate,
+  previewCall,
 }: {
   catalogue: Catalogue
   v: Voyage
   q: Query
   update: Update
   locate: (point?: Visit) => void
+  previewCall: (callNo?: number) => void
 }) {
   const [record, set] = useState<Detail>()
   const [sources, showSources] = useState(false)
   const [failed, fail] = useState(false)
   const [attempt, retry] = useState(0)
   const back = useRef<HTMLButtonElement>(null)
-  const p = q.mode === 'undated' ? null : q.period
   useEffect(() => {
     if (new URLSearchParams(location.search).get('voyage') !== v.voyage_id)
       back.current?.focus({ preventScroll: true })
@@ -438,12 +445,26 @@ function RecordPanel({
             </h3>
             {!record.calls.length && <p>No calls recorded.</p>}
             <ol className="calls">
-              {record.calls.map(c => {
+              {record.calls.map((c, i, calls) => {
                 const point = v.route.find(pt => pt.call_no === c.call_no)
+                const previous = calls[i - 1]
                 return (
-                  <li key={c.call_no}>
+                  <li
+                    key={c.call_no}
+                    onPointerEnter={e => {
+                      if (e.pointerType !== 'touch') previewCall(point?.call_no)
+                    }}
+                    onPointerLeave={() => previewCall()}
+                  >
+                    {previous && c.from_previous === 'uncertain' && (
+                      <small className="route-note">
+                        Order of calls {previous.call_no} and {c.call_no} uncertain
+                      </small>
+                    )}
                     <button
                       disabled={!point}
+                      onFocus={() => previewCall(c.call_no)}
+                      onBlur={() => previewCall()}
                       onClick={() => locate(point)}
                       title={point ? 'Locate call' : undefined}
                     >
@@ -457,16 +478,13 @@ function RecordPanel({
                         </small>
                       )}
                       {!point && <small>{c.name ? c.name + ' · no coordinates' : c.match_status}</small>}
-                      {c.from_previous && c.from_previous !== 'ordered' && (
-                        <small>{c.from_previous === 'gap' ? 'Gap in route' : 'Uncertain order'}</small>
-                      )}
                       {(['arrival', 'departure'] as const).map(kind => {
                         const text = c[`${kind}_text`]
                         const lo = c[`${kind}_min`],
                           hi = c[`${kind}_max`]
                         return (
                           text && (
-                            <p key={kind} className={p && overlaps(lo, hi, p) ? 'matched' : ''}>
+                            <p key={kind} className={overlaps(lo, hi, q.period) ? 'matched' : ''}>
                               {textLines(`${kind === 'arrival' ? 'Arrival' : 'Departure'} — ${text}`)}
                               {lo !== null && hi !== null && lo !== hi && <small>{spanLabel(lo, hi)}</small>}
                             </p>
@@ -506,11 +524,12 @@ function RecordPanel({
 function Atlas({ catalogue }: { catalogue: Catalogue }) {
   const [q, setQ] = useState(readQuery)
   const [hover, setHover] = useState(() => new Set<Voyage>())
+  const [hoveredCall, previewCall] = useState<number>()
   const [locate, go] = useState<{ voyage: Voyage; point?: Visit }>()
-  const { id, period, search, mode, mapped } = q
+  const { id, period, search, minMappedCalls } = q
   const rows = useMemo(
-    () => catalogue.query({ period, mode, search, mapped }),
-    [catalogue, period, mode, search, mapped],
+    () => catalogue.query({ period, search, minMappedCalls }),
+    [catalogue, period, search, minMappedCalls],
   )
   const selected = rows.find(v => v.voyage_id === id)
   const focus = useMemo(() => (selected ? new Set([...hover, selected]) : hover), [hover, selected])
@@ -522,7 +541,10 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
   }
   const update: Update = patch => {
     highlight()
-    if ('id' in patch) go(undefined)
+    if ('id' in patch) {
+      go(undefined)
+      previewCall(undefined)
+    }
     setQ(prev => ({ ...prev, ...patch }))
   }
   useEffect(() => {
@@ -538,6 +560,7 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
           focus={focus}
           highlight={highlight}
           selected={selected}
+          hoveredCall={hoveredCall}
           locate={selected && selected === locate?.voyage ? locate : undefined}
           select={id => update({ id })}
         />
@@ -546,7 +569,7 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
           {selected ? (
             <RecordPanel
               key={selected.voyage_id}
-              {...{ catalogue, q, update }}
+              {...{ catalogue, q, update, previewCall }}
               v={selected}
               locate={point => go({ voyage: selected, point })}
             />

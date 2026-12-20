@@ -1,4 +1,3 @@
-export type Mode = 'possible' | 'between' | 'undated'
 export type Period = { from: string; to: string; lo: number; hi: number }
 export type Span = [number, number]
 export const year = (key: number) => Math.floor(key / 10000)

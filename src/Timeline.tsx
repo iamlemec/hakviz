@@ -102,7 +102,8 @@ function Dates({ value, close, change }: { value: Period; close: () => void; cha
 // Only bars go through Gum. Tick labels and inputs share the same frame in CSS.
 const faces = new Fonts()
 const fonts = { resolve: faces.resolve.bind(faces) }
-const Bars = memo(function Bars({ counts, w, h }: { counts: number[]; w: number; h: number }) {
+type BarsProps = { counts: number[]; w: number; h: number; selected?: Span; hovered?: number }
+const Bars = memo(function Bars({ counts, w, h, selected, hovered }: BarsProps) {
   const peak = Math.max(1, ...counts)
   // Keep isolated voyages visible beside the busiest decades.
   const values = counts.map(n => n && Math.max(n, (1.6 * peak) / h))
@@ -116,16 +117,18 @@ const Bars = memo(function Bars({ counts, w, h }: { counts: number[]; w: number;
         ylim={[0, peak]}
         bar_width={counts.length > w / 3 ? 1 : 0.8}
         stroke="none"
-        fill="#b7a180"
+        styles={(_, i) => {
+          const inRange = selected && i >= selected[0] && i <= selected[1]
+          return { fill: i === hovered ? '#c17d58' : inRange ? '#a54e2e' : '#b7a180' }
+        }}
       />
     </Gum>
   )
 })
 
 type Props = { catalogue: Catalogue; q: Query; update: (patch: Partial<Query>) => void }
-type Edge = 'start' | 'end'
 type Drag = {
-  action: Edge | 'pan' | 'move'
+  action: 'range' | 'pan' | 'move'
   start: number
   origin: number
   x: number
@@ -139,8 +142,7 @@ function domain([first, last]: Span, p: Period): Span {
 }
 
 export function Timeline({ catalogue, q, update }: Props) {
-  const { mode, period: p, search, mapped } = q
-  const disabled = mode === 'undated'
+  const { period: p, search, minMappedCalls } = q
   const extent = domain(catalogue.extent, p)
   const [first, last] = extent
   const [view, setView] = useState(() => fit(p, extent, true))
@@ -152,10 +154,14 @@ export function Timeline({ catalogue, q, update }: Props) {
   const a = index(p.lo),
     b = index(p.hi)
   const visible = a <= end && b >= start
+  const selected = useMemo<Span | undefined>(
+    () => (visible ? [a - start, b - start] : undefined),
+    [visible, a, b, start],
+  )
   const bins = useMemo(() => Array.from({ length: count }, (_, i) => bin(start + i)), [bin, start, count])
   const counts = useMemo(
-    () => catalogue.histogram({ mode, search, mapped }, index, start, count),
-    [catalogue, mode, search, mapped, index, start, count],
+    () => catalogue.histogram({ search, minMappedCalls }, index, start, count),
+    [catalogue, search, minMappedCalls, index, start, count],
   )
   const [modal, open] = useState(false)
   const [play, toggle] = useState(false)
@@ -163,6 +169,7 @@ export function Timeline({ catalogue, q, update }: Props) {
   const [size, resize] = useState([0, 0])
   const track = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
+  const anchor = useRef<{ selection: Period; origin: Period } | null>(null)
   const pending = useRef(0)
   const ticks = useMemo(() => axisTicks(bins, scale.unit, scale.group, size[0]), [bins, scale, size])
 
@@ -185,9 +192,28 @@ export function Timeline({ catalogue, q, update }: Props) {
   function pan(direction: number) {
     show(windowAt(start + direction * Math.ceil(count / 2)))
   }
+  // Keep the first bar fixed across repeated Shift-clicks, even when crossing
+  // it. Dates set elsewhere (playback, date entry, etc.) start a new selection.
+  function rangeOrigin() {
+    return anchor.current?.selection === p ? anchor.current.origin : period(p.from)
+  }
+  function selectRange(origin: Period, at: number) {
+    const target = bin(at)
+    const next = target.hi < origin.lo ? period(target.from, origin.to) : period(origin.from, target.to)
+    const selection = next.from === p.from && next.to === p.to ? p : next
+    anchor.current = { selection, origin }
+    if (selection !== p) update({ period: selection })
+  }
   function viewKey(e: React.KeyboardEvent) {
-    if (disabled || modal || drag.current || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
-    if (e.key === 'ArrowLeft') pan(-1)
+    if (modal || drag.current || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      toggle(false)
+      const origin = rangeOrigin()
+      const edge = p.lo < origin.lo ? a : b
+      const at = clamp(edge + (e.key === 'ArrowLeft' ? -1 : 1), min, max)
+      if (at < start || at > end) show(windowAt(at < start ? at : at - count + 1))
+      selectRange(origin, at)
+    } else if (e.key === 'ArrowLeft') pan(-1)
     else if (e.key === 'ArrowRight') pan(1)
     else if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') zoom(level + 1)
     else if (e.key === 'ArrowDown' || e.key === '-') zoom(level - 1)
@@ -219,13 +245,13 @@ export function Timeline({ catalogue, q, update }: Props) {
   }
   useEffect(() => {
     if (!play) return
-    if (disabled || modal) {
+    if (modal) {
       toggle(false)
       return
     }
     const timer = setTimeout(() => advance(1), 950)
     return () => clearTimeout(timer)
-  }, [play, disabled, modal, p])
+  }, [play, modal, p])
 
   const onWheel = useEffectEvent((e: WheelEvent) => {
     const rect = track.current!.getBoundingClientRect()
@@ -240,7 +266,6 @@ export function Timeline({ catalogue, q, update }: Props) {
     observer.observe(el)
     let lastWheel = -Infinity
     function wheel(e: WheelEvent) {
-      if (disabled) return
       e.preventDefault()
       if (drag.current || e.timeStamp - lastWheel < 100) return
       lastWheel = e.timeStamp
@@ -252,25 +277,26 @@ export function Timeline({ catalogue, q, update }: Props) {
       el.removeEventListener('wheel', wheel)
       cancelAnimationFrame(pending.current)
     }
-  }, [disabled])
+  }, [])
 
   const x = (i: number) => ((i - start) / count) * 100 + '%'
   function position(e: React.PointerEvent) {
-    const edge = (e.target as HTMLElement).dataset.handle
-    if (edge) return clamp(edge === 'start' ? a : b, start, end)
     const rect = track.current!.getBoundingClientRect()
     return clamp(start + Math.floor(((e.clientX - rect.left) / rect.width) * count), start, end)
   }
-  function resizeRange(edge: Edge, at: number) {
-    // Preserve the opposite endpoint exactly, including finer typed dates.
-    return edge === 'start' ? period(bin(Math.min(b, at)).from, p.to) : period(p.from, bin(Math.max(a, at)).to)
-  }
   function dragTo(e: React.PointerEvent, active: Drag) {
     const { action, origin, initial } = active
+    cancelAnimationFrame(pending.current)
+    if (action === 'range') {
+      const at = position(e)
+      active.moved ||= at !== origin
+      mark(at)
+      if (active.moved) pending.current = requestAnimationFrame(() => selectRange(bin(origin), at))
+      return
+    }
     const dx = e.clientX - active.x
     const delta = Math.round((dx / e.currentTarget.getBoundingClientRect().width) * count)
     active.moved ||= delta !== 0 || Math.abs(dx) >= 3
-    cancelAnimationFrame(pending.current)
     if (action === 'pan') {
       if (!active.moved) return
       mark(undefined)
@@ -279,51 +305,31 @@ export function Timeline({ catalogue, q, update }: Props) {
       if (next.start !== start) pending.current = requestAnimationFrame(() => show(next))
       return
     }
-    const at = clamp(
-      origin + delta,
-      action === 'end' ? Math.max(start, a) : start,
-      action === 'start' ? Math.min(end, b) : end,
-    )
+    const at = clamp(origin + delta, start, end)
     mark(at)
-    let next = initial
-    if (action === 'move') next = scale.shift(initial, at - origin, start)
-    else if (at !== origin) next = resizeRange(action, at)
+    const next = scale.shift(initial, at - origin, start)
     if (next.from === p.from && next.to === p.to) return
     pending.current = requestAnimationFrame(() => update({ period: next }))
-  }
-  function handleKey(e: React.KeyboardEvent, edge: Edge) {
-    const current = edge === 'start' ? a : b
-    const page = Math.ceil(count / 10)
-    const moves: Record<string, number> = {
-      ArrowLeft: current - 1,
-      ArrowDown: current - 1,
-      ArrowRight: current + 1,
-      ArrowUp: current + 1,
-      Home: start,
-      End: end,
-      PageDown: current - page,
-      PageUp: current + page,
-    }
-    if (!(e.key in moves)) return
-    e.preventDefault()
-    toggle(false)
-    const next = resizeRange(edge, clamp(moves[e.key], min, max))
-    const i = index(edge === 'start' ? next.lo : next.hi)
-    if (i < start || i > end) show(windowAt(i < start ? i : i - count + 1))
-    update({ period: next })
   }
 
   const label = spanLabel(p.lo, p.hi)
   const tipIndex = hover === undefined ? -1 : hover - start
   const tip = bins[tipIndex]
+  function band(from: number, to: number) {
+    const lo = Math.max(from, start)
+    const hi = Math.min(to, end)
+    if (lo > hi) return null
+    return <div className="band" style={{ left: x(lo), right: (100 * (end - hi)) / count + '%' }} />
+  }
   return (
     <section
-      className={'timeline' + (disabled ? ' disabled' : '')}
+      className="timeline"
       aria-label="Voyage timeline"
       aria-description={
-        disabled ? undefined : 'Pan with left and right arrows. Zoom with up and down or plus and minus.'
+        'Pan with left and right arrows. Zoom with up and down or plus and minus. ' +
+        'Hold Shift and click, drag or use the left and right arrows to select a range.'
       }
-      tabIndex={disabled ? undefined : 0}
+      tabIndex={0}
       onKeyDown={viewKey}
     >
       <div className="time-actions flex items-center">
@@ -331,33 +337,26 @@ export function Timeline({ catalogue, q, update }: Props) {
           className="play"
           title={play ? 'Pause' : 'Play timeline'}
           aria-label={play ? 'Pause' : 'Play timeline'}
-          disabled={disabled}
           onClick={() => toggle(!play)}
         >
           {play ? <Pause /> : <Play />}
         </button>
-        {disabled ? (
-          <button className="link" onClick={() => update({ mode: 'possible' })}>
-            Return to dated voyages
+        <div className="stepper flex items-center">
+          <button aria-label="Previous period" className="icon" onClick={() => advance(-1)}>
+            <ChevronLeft />
           </button>
-        ) : (
-          <div className="stepper flex items-center">
-            <button aria-label="Previous period" className="icon" onClick={() => advance(-1)}>
-              <ChevronLeft />
-            </button>
-            <button
-              className={'time-label' + (label.length > 14 ? ' long' : '')}
-              onClick={() => open(true)}
-              title="Choose dates"
-            >
-              {label}
-              <CalendarDays size={17} />
-            </button>
-            <button aria-label="Next period" className="icon" onClick={() => advance(1)}>
-              <ChevronRight />
-            </button>
-          </div>
-        )}
+          <button
+            className={'time-label' + (label.length > 14 ? ' long' : '')}
+            onClick={() => open(true)}
+            title="Choose dates"
+          >
+            {label}
+            <CalendarDays size={17} />
+          </button>
+          <button aria-label="Next period" className="icon" onClick={() => advance(1)}>
+            <ChevronRight />
+          </button>
+        </div>
         {tip && (
           <div className="year-tip" style={{ left: `clamp(90px,${x(start + tipIndex + 0.5)},100% - 90px)` }}>
             {spanLabel(tip.lo, tip.hi)} · {counts[tipIndex]} {counts[tipIndex] === 1 ? 'voyage' : 'voyages'}
@@ -369,27 +368,32 @@ export function Timeline({ catalogue, q, update }: Props) {
         className="track"
         ref={track}
         onPointerDown={e => {
-          if (disabled || e.button !== 0 || !e.isPrimary) return
+          if (e.button !== 0 || !e.isPrimary) return
           toggle(false)
-          const target = e.target as HTMLElement
-          const edge = target.dataset.handle as Edge | undefined
-          const action = edge ?? (target.classList.contains('band') ? 'move' : 'pan')
           const origin = position(e)
+          const action = e.shiftKey ? 'range' : origin >= a && origin <= b ? 'move' : 'pan'
           drag.current = { action, start, origin, x: e.clientX, pointer: e.pointerId, initial: p, moved: false }
-          target.setPointerCapture(e.pointerId)
+          e.currentTarget.setPointerCapture(e.pointerId)
           mark(origin)
         }}
         onPointerMove={e => {
-          if (disabled || !e.isPrimary) return
+          if (!e.isPrimary) return
           const active = drag.current
           if (active?.pointer === e.pointerId) dragTo(e, active)
           else if (!active) mark(position(e))
         }}
         onPointerUp={e => {
           const active = drag.current
-          if (active?.pointer !== e.pointerId || active.moved) return
-          // A click on either side of the selection or inside it selects one bar.
-          if (active.action === 'pan' || active.action === 'move') update({ period: bin(active.origin) })
+          if (active?.pointer !== e.pointerId) return
+          drag.current = null
+          if (active.action === 'range') {
+            cancelAnimationFrame(pending.current)
+            const at = position(e)
+            const moved = active.moved || at !== active.origin
+            selectRange(moved ? bin(active.origin) : rangeOrigin(), at)
+          } else if (!active.moved) {
+            selectRange(bin(active.origin), active.origin)
+          }
         }}
         onLostPointerCapture={e => {
           if (drag.current?.pointer === e.pointerId) drag.current = null
@@ -397,40 +401,29 @@ export function Timeline({ catalogue, q, update }: Props) {
         }}
         onPointerLeave={() => mark(undefined)}
       >
-        {size[0] > 0 && <Bars counts={counts} w={size[0]} h={size[1]} />}
+        {size[0] > 0 && (
+          <Bars counts={counts} w={size[0]} h={size[1]} selected={selected} hovered={tip ? tipIndex : undefined} />
+        )}
+        {tip && (
+          <span
+            className="hover-bin"
+            aria-hidden="true"
+            style={{ left: x(start + tipIndex), width: 100 / count + '%' }}
+          />
+        )}
         {ticks.map(({ i, label, offset }) => (
           <span key={i} className="tick" style={{ left: x(start + i + 0.5) }}>
             <span style={{ left: offset }}>{label}</span>
           </span>
         ))}
-        {!disabled && visible && (
+        {/* Keep the lighter hover tint separate from the selection tint. */}
+        {hover !== undefined && hover >= a && hover <= b ? (
           <>
-            <div
-              className="band"
-              style={{ left: x(Math.max(a, start)), right: (100 * (end - Math.min(end, b))) / count + '%' }}
-            />
-            {(['start', 'end'] as const).map(edge => {
-              const left = edge === 'start'
-              const i = left ? a : b
-              const clipped = i < start || i > end
-              return (
-                <div
-                  key={edge}
-                  role="slider"
-                  data-handle={edge}
-                  tabIndex={0}
-                  className={'thumb' + (clipped ? ' clipped' : '')}
-                  aria-label={left ? 'Start date' : 'End date'}
-                  aria-valuenow={i}
-                  aria-valuetext={left ? p.from : p.to}
-                  aria-valuemin={left ? min : a}
-                  aria-valuemax={left ? b : max}
-                  style={{ left: x(clamp(i, start, end) + (left ? 0 : 1)) }}
-                  onKeyDown={e => handleKey(e, edge)}
-                />
-              )
-            })}
+            {band(a, hover - 1)}
+            {band(hover + 1, b)}
           </>
+        ) : (
+          band(a, b)
         )}
       </div>
       {modal && <Dates value={p} close={() => open(false)} change={choose} />}

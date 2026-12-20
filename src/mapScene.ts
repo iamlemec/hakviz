@@ -160,10 +160,10 @@ export function createChart(rotation: Rotation = home) {
     const result = new Set<Leg>()
     v.route.forEach((to, i) => {
       const from = v.route[i - 1]
-      if (!from || to.break_before || (from.lon === to.lon && from.lat === to.lat)) return
+      if (!from || (from.lon === to.lon && from.lat === to.lat)) return
       // Project both directions from the same endpoint so dash placement is
       // independent of which voyage was viewed first.
-      const dashed = from.approximate || to.approximate || to.call_no > from.call_no + 1
+      const dashed = to.break_before || from.approximate || to.approximate || to.call_no > from.call_no + 1
       const forward = from.lon < to.lon || (from.lon === to.lon && from.lat < to.lat)
       const [a, b] = forward ? [from, to] : [to, from]
       const key = locationKey(a) + '/' + locationKey(b) + '/' + dashed
@@ -363,6 +363,8 @@ export function foreground(
 
 export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, at: XY, tolerance: number) {
   const hits = scene.picker.hits(at, tolerance)
+  const badgeHit = hits.find(hit => hit.id === 'badge' && hit.distance === 0)
+  const badge = badgeHit && scene.dots[badgeHit.index!]
   // Exact names win over nearby dots. A dot can represent several voyages.
   const label = hits.find(hit => hit.id === 'label' && hit.distance === 0)
   const points = label
@@ -374,9 +376,11 @@ export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, 
         })
         .sort((a, b) => a.distance - b.distance || a.marker.index - b.marker.index)
         .map(hit => hit.marker)
+  // A grouped badge can extend past its dots. Keep the nearest port for the tooltip.
+  if (badge && !points.length) points.push(badge)
   if (points.length) {
     const voyages = new Set(points.flatMap(marker => marker.hits.map(hit => hit.voyage)))
-    return { points, voyages: [...voyages] }
+    return { points, voyages: [...voyages], badge }
   }
   // Adjacent legs can hit the same voyage. Keep each match once in catalogue order.
   const indices = hits

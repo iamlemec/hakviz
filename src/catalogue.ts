@@ -1,4 +1,4 @@
-import { overlaps, year, type Period, type Mode, type Span } from './dates'
+import { overlaps, year, type Period, type Span } from './dates'
 
 type Bound = number | null
 type Events = { arrival_min: Bound; arrival_max: Bound; departure_min: Bound; departure_max: Bound }
@@ -56,24 +56,8 @@ type Index = {
   pages: string[]
   pageSize: number
 }
-export type Query = { period: Period; mode: Mode; search: string; mapped: boolean; id?: string }
+export type Query = { period: Period; search: string; minMappedCalls: number; id?: string }
 export const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-
-export function span(v: Voyage, mode: Mode): Span | null {
-  if (mode === 'undated') return null
-  if (mode === 'between') {
-    if (
-      v.date_conflict ||
-      v.time_basis !== 'endpoints' ||
-      v.start_max === null ||
-      v.end_min === null ||
-      v.start_max > v.end_min
-    )
-      return null
-    return [v.start_max, v.end_min]
-  }
-  return v.first_key !== null && v.last_key !== null ? [v.first_key, v.last_key] : null
-}
 
 export function shortName(v: Voyage) {
   const name = v.ship_name?.split(/[;\n]/)[0]
@@ -131,31 +115,21 @@ export class Catalogue {
     return row
   }
 
-  query({ period, mode, search, mapped }: Query) {
+  query({ period, search, minMappedCalls }: Query) {
     const rows = this.index.voyages
     const term = normalize(search.trim())
-    let start = 0,
+    let left = 0,
       end = this.dated
-    if (mode === 'undated') {
-      start = end
-      end = rows.length
-    } else {
-      let left = 0
-      while (left < end) {
-        const mid = Math.floor((left + end) / 2)
-        if (rows[mid].first_key! > period.hi) end = mid
-        else left = mid + 1
-      }
+    while (left < end) {
+      const mid = Math.floor((left + end) / 2)
+      if (rows[mid].first_key! > period.hi) end = mid
+      else left = mid + 1
     }
     const results = []
-    for (let i = start; i < end; i++) {
+    for (let i = 0; i < end; i++) {
       const v = rows[i]
-      if (mode !== 'undated') {
-        if (v.last_key! < period.lo) continue
-        const bounds = span(v, mode)
-        if (!bounds || !overlaps(...bounds, period)) continue
-      }
-      if ((mapped && !v.route.length) || (term && !this.text[i].includes(term))) continue
+      if (!overlaps(v.first_key, v.last_key, period)) continue
+      if (v.route.length < minMappedCalls || (term && !this.text[i].includes(term))) continue
       results.push(v)
     }
     return results.sort((a, b) => b.route.length - a.route.length)
@@ -163,7 +137,7 @@ export class Catalogue {
 
   // A voyage contributes once to each bin it overlaps, even across many years.
   histogram(
-    { mode, search, mapped }: Pick<Query, 'mode' | 'search' | 'mapped'>,
+    { search, minMappedCalls }: Pick<Query, 'search' | 'minMappedCalls'>,
     index: (key: number) => number,
     start: number,
     count: number,
@@ -172,11 +146,10 @@ export class Catalogue {
     const term = normalize(search.trim())
     for (let i = 0; i < this.dated; i++) {
       const v = this.index.voyages[i]
-      if ((mapped && !v.route.length) || (term && !this.text[i].includes(term))) continue
-      const bounds = span(v, mode)
-      if (!bounds) continue
-      const a = Math.max(0, index(bounds[0]) - start)
-      const b = Math.min(count - 1, index(bounds[1]) - start)
+      if (v.route.length < minMappedCalls || (term && !this.text[i].includes(term))) continue
+      if (v.first_key === null || v.last_key === null || v.last_key < v.first_key) continue
+      const a = Math.max(0, index(v.first_key) - start)
+      const b = Math.min(count - 1, index(v.last_key) - start)
       if (b < a) continue
       counts[a]++
       if (b + 1 < count) counts[b + 1]--

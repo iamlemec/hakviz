@@ -11,6 +11,7 @@ type Props = {
   focus: ReadonlySet<Voyage>
   highlight: (voyages?: Voyage[]) => void
   selected?: Voyage
+  hoveredCall?: number
   select: (id: string) => void
   locate?: { voyage: Voyage; point?: Visit }
 }
@@ -35,13 +36,15 @@ function fit(size: Size, chart: Chart, points: Visit[]) {
 }
 
 type Pick = ReturnType<typeof pick> & { at: XY }
-export function AtlasMap({ rows, selected, focus, highlight, select, locate }: Props) {
+export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select, locate }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ width: 0, height: 0, ratio: 1 })
   const [chart, setChart] = useState(() => createChart())
   const [camera, move] = useState<Camera | null>(null)
   const [picker, setPicker] = useState<{ hit: Pick; open: boolean; preview?: Voyage } | null>(null)
   const popup = picker?.open ? picker : null
+  const marker = picker && !picker.open ? picker.hit.badge ?? picker.hit.points[0] : undefined
+  const activeCall = marker?.hits.find(hit => hit.voyage === selected)?.point.call_no ?? hoveredCall
   const pointers = useRef(new Map<number, XY>())
   const start = useRef<{ at: XY; voyage?: Voyage } | null>(null)
   const frame = useRef(0)
@@ -60,8 +63,8 @@ export function AtlasMap({ rows, selected, focus, highlight, select, locate }: P
     if (popup) active = new Set(popup.preview ? [popup.preview] : [...focus, ...popup.hit.voyages])
     const routes = foreground(chart, size, cam, rows, active)
     const numbered = popup?.preview && popup.preview !== selected ? undefined : selected
-    return annotate(routes, chart, cam, text, anchors, numbered)
-  }, [map, chart, size, cam, rows, focus, popup, selected, text, anchors])
+    return annotate(routes, chart, cam, text, anchors, numbered, activeCall)
+  }, [map, chart, size, cam, rows, focus, popup, selected, activeCall, text, anchors])
   useLayoutEffect(() => {
     if (!scene) return
     for (const [key, placement] of scene.placements) anchors.set(key, placement)
@@ -286,12 +289,19 @@ function Picker({
     voyages,
   } = hit
   const name = points[0]?.hits[0].point.name
+  // Keep the entire number bubble visible, even at the bottom of the map.
+  const badgeY = open ? undefined : hit.badge?.at[1]
+  const vertical = badgeY === undefined
+    ? { top: clamp(y + 14, 8, size.height - (open ? 255 : 100)) }
+    : badgeY > size.height / 2
+      ? { bottom: size.height - badgeY + 18 }
+      : { top: badgeY + 18 }
   return (
     <div
       className={'map-pop ' + (open ? 'open' : '')}
       style={{
         left: clamp(x + 14, 8, size.width - 256),
-        top: clamp(y + 14, 8, size.height - (open ? 255 : 100)),
+        ...vertical,
       }}
       onKeyDown={e => {
         if (e.key === 'Escape') close()

@@ -23,20 +23,29 @@ before extracting it into `public/data/`. With a local Hakluyt build, use
 
 ## Explore the atlas
 
-Open the local URL printed by Vite. Click a bar to select it. Drag outside
-the shaded range to pan the timeline. Drag the shaded range to move
-both dates together. Drag either red handle to resize the range, or focus it
-and use the arrow keys. Click the date beside the play button for exact entry.
+Open the local URL printed by Vite. Click a bar to select it, then
+**Shift-click** another to select both and everything between them.
+**Shift-drag** in either direction to draw a new range. Drag the shaded
+range to move both dates together or drag outside it to pan. Click or tap
+the date beside the play button for exact entry.
 
-Click the timeline or tab to it. Use **←** and **→** to pan, **↑** or **+**
-to zoom in, and **↓** or **−** to zoom out. Scroll over a bar to zoom
-around that interval. Hover over it to see how many voyages overlap it.
+Click the timeline or tab to it. Use **Shift+←** and **Shift+→** to adjust
+the range, **←** and **→** to pan, **↑** or **+** to zoom in, and **↓** or
+**−** to zoom out. Scroll over a bar to zoom around that interval.
+Hover over it to see how many voyages overlap it.
+
+The atlas shows voyages with at least **2 mapped calls** by default.
+In **Filters**, set **Minimum mapped calls** to **1** to include voyages
+with a single mapped visit or **0** to include unmapped voyages too.
+Return visits count separately.
 
 The isometric globe opens facing the North Atlantic. Drag left or right to
 change longitude and up or down to change latitude. North stays up. Scroll
 over a place to zoom toward it or pinch to zoom. With the map focused, use
 the arrow keys to rotate and **−** or **+** to zoom. **Fit voyage** turns the
-globe toward the route. Select an itinerary call to bring it to the center.
+globe toward the route. Hover over a numbered bubble or its itinerary
+entry to invert the bubble’s colors. Keyboard focus does the same.
+Select a mapped call in the itinerary to center the map.
 
 ## Publish the atlas
 

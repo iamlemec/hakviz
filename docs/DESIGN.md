@@ -17,17 +17,19 @@ Leave the ship's position between calls unknown.
 ## The first screen
 
 Open on **1590** with a world map, a timeline below it and a results list
-beside it. Show **60 voyages · 35 mapped · 25 without points**. Count each
-`voyage_id` once, including each fleet. A name can recur on different voyages
-and most records have no ship name.
+beside it. Default **Minimum mapped calls** to **2**. Count each mapped
+visit in the itinerary, including returns to the same place. Use the same
+minimum for the map, list and timeline. Store other values in the `mapped`
+URL parameter. Count each `voyage_id` once, including each fleet. A name
+can recur on different voyages and most records have no ship name.
 
-1. Click a year or drag the handles to set a range. Enter a year, month
-   or day, or two inclusive bounds. Keep the map view steady while changing
-   dates. Offer **Between endpoints**, **Undated** and a reset to 1590.
+1. Click a year, then Shift-click another or Shift-drag to set a range.
+   Enter a year, month or day, or two inclusive bounds. Keep the map view steady while changing
+   dates. Offer a reset to 1590.
 2. List the ship name when available, title, vessel or fleet, evidence span
    and mapped calls out of total calls. Flag partial or conflicting dates.
-   Keep unmapped voyages in the list. Distinguish an empty result from
-   matches without coordinates.
+   Include unmapped voyages when the minimum is zero. Distinguish
+   an empty result from matches without coordinates.
 3. Focus a row to highlight its itinerary. Select a row, route, call marker
    or port name to open the voyage. For a shared port, offer all matching
    voyages and their visits. Highlight all matching routes when the picker
@@ -37,7 +39,9 @@ and most records have no ship name.
 4. Show the original call dates, ordered calls, missing locations, reasons
    for breaks, purpose, outcome and notes. **Sources** opens the voyage
    citation with a collapsible list of location sources grouped by reference.
-   Selecting a call locates it if mapped. On narrow screens put the list and details in
+   Hover over a map badge or its itinerary entry to invert the colors of the
+   whole badge. Keyboard focus on the entry does the same. Selecting a mapped
+   call centers it. On narrow screens put the list and details in
    a sheet below the map. All actions must work by keyboard and touch.
 
 For example, selecting **Hopewell** (8390) on 1 April 1590 highlights the
@@ -52,11 +56,9 @@ All windows are closed intervals. For day `d` query `[d, d]`. Expand an
 incomplete lower bound to the first day and an upper bound to the last day
 of its month or year. Reject reversed bounds and invalid dates inline.
 
-| View | Match against the selected window |
-| --- | --- |
-| Possible voyages (default) | Overlap with `[first_key, last_key]`. Keep `partial` and `endpoints` and flag `date_conflict`. |
-| Between endpoints | Require `endpoints`, no conflict and overlap with the nonempty interval `[start_max, end_min]`. |
-| Undated | Show only `undated` records. Disable the date controls and retain the previous window for return. |
+Include voyages whose reported span `[first_key, last_key]` overlaps the
+selected window. Keep partial dates and flag conflicting dates. Voyages
+without a usable span cannot match a date selection.
 
 Use the same predicate for a mapped call's arrival and departure, separately.
 Highlight the call once if either overlaps the window within a matching
@@ -72,7 +74,7 @@ function overlaps(a: number | null, b: number | null, lo: number, hi: number) {
 
 The outer span can come from a single call or cover gaps between competing
 readings. Voyage 8363 has departure readings in 1492 and 1592. It matches
-1590 in the default view even though `date_conflict` is false. Even a voyage
+1590 even though `date_conflict` is false. Even a voyage
 bracketed by both endpoints may have spent the day in port.
 
 Compare signed integers `year * 10000 + month * 100 + day`. Convert a BCE
@@ -102,8 +104,8 @@ at that call. Repeated coordinates make a coordinate join unsafe.
 
 After this check, set `break_before` in the browser index for the first
 mapped call and whenever any link since the previous mapped call has a gap
-or uncertain order. Connect mapped calls across any number of unmapped
-stops if every link is ordered. Keep the source leg counts unchanged.
+or uncertain order. Draw these links with dashes in the displayed call
+order. Keep the source leg counts unchanged.
 
 Read all `calls` with a left join to `places` by `place_id`. Attach events to
 points by `(voyage_id, call_no)`. Preserve the entire call list for details,
@@ -159,7 +161,7 @@ uses [D3 internally for projection](../../gum-jsx/gum-jsx-maps/package.json).
 In `src/catalogue.ts`, keep the sorted array intact, map ID to row number
 and save the first undated offset. For a dated query, binary-search the dated
 prefix for the first `first_key > hi`, scan earlier rows and discard those
-with `last_key < lo`. Apply the optional endpoint rule and inspect points
+with `last_key < lo`. Apply the search and mapped call minimum and inspect points
 only for survivors. Return row numbers and matching call numbers. Cost is
 `O(log n + k + p)` for `k` candidate rows and `p` retained points. Even the
 widest dated search here visits only 1,864 rows and 2,149 points.
@@ -169,13 +171,13 @@ full extent from the data (590 BCE–1879 CE in this build). Keep the visible
 window separate from the selected dates. Zoom around the pointer or selection.
 Clicking the timeline or tabbing to it gives it keyboard focus. Left and
 right pan by half a window. Up or plus zooms in, and down or minus zooms
-out. A focused handle uses the arrows to adjust its date. Only changing
+out. Shift with left or right adjusts the range one bar at a time. Only changing
 dates or filters changes the results.
 
 `src/timeScale.ts` divides the window into decades, five-year groups,
 years, months or days. Use the calendar in `src/dates.ts` to convert date
 keys to consecutive indices and back. In `Catalogue.histogram`, apply the
-evidence, search and mapped filters. Add one at each voyage's first visible
+search and mapped call minimum. Add one at each voyage's first visible
 bar and subtract one after its last. A running sum counts each overlapping
 voyage once per bar, even when a bar spans multiple years.
 
@@ -187,13 +189,14 @@ Render the first 50 rows with **Show more**. Keep map results independent of
 list pagination.
 
 Render counts with `GUM.BarPlot` inside `<Gum>`. Give nonzero bars a minimum
-visible height and show exact counts on hover. Place the keyboard-accessible
-handles outside the selected bars so both can be grabbed for a single date.
-Snap each handle to the visible units and preserve the other endpoint's
-precision. Dragging the shaded range moves both dates by the same number of
-visible calendar units. Stop at the window edge without shrinking the range.
+visible height. Use dark rust for selected bars and a lighter rust on hover.
+Match the translucent bands to the bars and show the exact count on hover.
+Click a bar to select its interval. Shift-click to extend from the original
+bar, or Shift-drag from any bar to start a new range. Include both endpoints
+in either direction. Dragging the shaded range moves both dates by the same
+number of visible calendar units. Stop at the window edge without shrinking the range.
 Drag outside the shaded range to pan the bars and ticks without changing
-the selected dates. A click on any bar selects its interval.
+the selected dates.
 
 ### Gum map layers
 
@@ -246,8 +249,8 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
 Credit [GeoNames](https://www.geonames.org/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 for adapted locations and keep each `location_source` available.
 
-- Link mapped calls in order. Use dashed links if either end is approximate
-  or the line skips calls without coordinates.
+- Link mapped calls in order. Use dashed links if either end is approximate,
+  the line skips calls without coordinates or `break_before` is set.
 - Use hollow circles for areas and solid dots for sites.
   All 2,875 mapped calls in this build are approximate. Only
   23 of 938 legs have single-day departure and arrival readings in order.
@@ -295,6 +298,7 @@ and show the same fragments with `<GumFragment>` until the first GPU draw.
   measured bounds, including overhanging ink, for placement and picking.
 - React handles pointer capture, wheel and pinch on the map container.
   Query `create_picker` on the annotated voyage fragment for all overlaps.
+  Use the full number badge for hover and keep its tooltip clear of the numbers.
   Prefer exact port label bounds, then the nearest calls within 10 pixels
   (17 on touch), then routes within 60% of that radius. Gum tests each
   voyage’s drawn paths, including dash gaps. Keep route matches in catalogue
@@ -309,6 +313,7 @@ and show the same fragments with `<GumFragment>` until the first GPU draw.
 ## Checks before release
 
 Compare the exported index and browser results with direct DuckDB queries.
+Set **Minimum mapped calls** to zero to check totals that include unmapped voyages.
 These are reference counts for this build, never constants in the app.
 
 | Selection | Voyages | Mapped voyages | Mapped calls | Calls with a matching event |
@@ -318,13 +323,13 @@ These are reference counts for this build, never constants in the app.
 | 1 June 1590 | 15 | 10 | 26 | 0 |
 | 1585–1599 | 789 | 449 | 1,015 | 134 |
 | All dated | 1,864 | 992 | 2,149 | 294 |
-| Undated | 1,437 | 524 | 726 | — |
 
-1. Check inclusive edges, nulls, 443 BCE (two matches, one mapped), and
-   **Between endpoints** on 1 June 1590 (three matches, two mapped).
+1. Check inclusive edges, nulls, 443 BCE (two matches, one mapped) and
+   partial dates. Check that undated records stay out of timeline counts.
 2. Check the lines from call 6 to 8 on voyage 40 and from 2 to 7 on
-   Hopewell (8390). Verify the break from 2 to 4 on 8359, the three
-   unconnected points of 8930, repeated visits on 67 and the Pacific
+   Hopewell (8390). On Hart (18), check dashed links from 2 to 4 and then
+   through 5, 6 and 7. Verify the dashed line from 2 to 4 on 8359, the three
+   connected points of 8930, repeated visits on 67 and the Pacific
    crossing on 8364.
 3. Try a keyboard-only search, a shared link, a phone layout and a failed
    detail fetch. Scrub dates with the network disabled after loading.
