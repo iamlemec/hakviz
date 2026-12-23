@@ -1,6 +1,8 @@
-import { LayoutPass, draw_path, make_fragment, place_fragment, px, Points, Rect } from '@gum-jsx/core'
+import { LayoutPass, draw_ellipse, draw_path, make_fragment, place_fragment, px, Points, Rect } from '@gum-jsx/core'
 import type { Fragment, PathCommand, Picker, Size } from '@gum-jsx/core'
 import { create_geo_projection, type GeoView } from '@gum-jsx/maps'
+import { geoCircle, geoStream } from 'd3-geo'
+import { earthRadius, type Geography, type Location } from './geography'
 import { indexTerrain, globeCap } from './terrain'
 import { land, coarseLand } from './countries'
 import { home, type Rotation } from './globe'
@@ -103,6 +105,18 @@ export function createChart(rotation: Rotation = home) {
     return point
   }
 
+  // A gesture must start on the globe. Its moving edge can slide along
+  // the horizon if the pointer leaves the disc.
+  function unproject([x, y]: XY, camera: Camera, clamp = false): Location | undefined {
+    const dx = (x - camera.x) / camera.scale - globeRadius
+    const dy = (y - camera.y) / camera.scale - globeRadius
+    const length = Math.hypot(dx, dy)
+    if (!clamp && length > globeRadius) return
+    const k = globeRadius / Math.max(globeRadius, length)
+    const point = projection.invert!([globeRadius + dx * k, globeRadius + dy * k])
+    if (point) return { lon: point[0], lat: point[1] }
+  }
+
   function layoutMap(extent: Extent, scale: number) {
     const { terrain, graticule } = pixelsPerDegree(scale) >= detailThreshold ? detailed : coarse
     const clipped = create_geo_projection(land, view, diameter, diameter).clipExtent(extent)
@@ -152,6 +166,28 @@ export function createChart(rotation: Rotation = home) {
   }
 
   const { stream, take } = trace(projection)
+  function selection(geo: Geography, camera: Camera, routes: Fragment) {
+    const { x, y, scale } = camera
+    const paint = { fill: 'rgba(35,103,94,0.14)', stroke: '#20655e', stroke_width: 1.8 / scale }
+    const draw = []
+    if ('radius' in geo) {
+      // Send the spherical polygon through the same horizon clipping as land.
+      const circle = geoCircle().center([geo.lon, geo.lat]).radius(geo.radius / earthRadius * 180 / Math.PI)
+      geoStream(circle.precision(1)(), stream)
+      const path = take()
+      if (path.length) draw.push(draw_path(path, paint))
+    } else {
+      const xy = project(geo.lon, geo.lat)
+      if (xy) draw.push(draw_ellipse(xy, [10 / scale, 10 / scale], paint))
+    }
+    if (!draw.length) return routes
+    const region = make_fragment({ size: { width: diameter, height: diameter }, draw })
+    return make_fragment({
+      size: routes.size,
+      children: [place_fragment(region, [x, y], [scale, 0, 0, scale, 0, 0]), place_fragment(routes)],
+    })
+  }
+
   const legs = new Map<string, Leg>()
   const paths = new WeakMap<Voyage, Set<Leg>>()
   function routePaths(v: Voyage) {
@@ -180,7 +216,7 @@ export function createChart(rotation: Rotation = home) {
     paths.set(v, result)
     return result
   }
-  return { rotation, pixelsPerDegree, project, background, routePaths }
+  return { rotation, pixelsPerDegree, project, unproject, selection, background, routePaths }
 }
 
 const routeGray = '#706f6b'
@@ -362,6 +398,7 @@ export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, 
   const hits = scene.picker.hits(at, tolerance)
   const badgeHit = hits.find(hit => hit.id === 'badge' && hit.distance === 0)
   const badge = badgeHit && scene.dots[badgeHit.index!]
+  const badgeY = badgeHit?.placement && badgeHit.placement.offset.y + badgeHit.fragment.size.height / 2
   // Exact names win over nearby dots. A dot can represent several voyages.
   const label = hits.find(hit => hit.id === 'label' && hit.distance === 0)
   const points = label
@@ -377,7 +414,7 @@ export function pick(scene: ReturnType<typeof foreground> & { picker: Picker }, 
   if (badge && !points.length) points.push(badge)
   if (points.length) {
     const voyages = new Set(points.flatMap(marker => marker.hits.map(hit => hit.voyage)))
-    return { points, voyages: [...voyages], badge }
+    return { points, voyages: [...voyages], badge, badgeY }
   }
   // Adjacent legs can hit the same voyage. Keep each match once in catalogue order.
   const indices = hits

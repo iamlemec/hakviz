@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
   BookOpen,
+  CalendarDays,
   Check,
   ChevronRight,
   Link2,
@@ -17,7 +18,9 @@ import {
 } from 'lucide-react'
 import {
   Catalogue,
+  countryCounts,
   loadCatalogue,
+  type CountryFilter,
   type Detail,
   type Query,
   type Voyage,
@@ -25,13 +28,25 @@ import {
   shortName,
 } from './catalogue'
 import { overlaps, period, spanLabel } from './dates'
+import { includesPlace, radiusLabel, readCircle, type Places } from './geography'
 import { AtlasMap } from './Map'
 import { loadMapFonts } from './mapLabels'
-import { Timeline, Dialog } from './Timeline'
+import { Timeline } from './Timeline'
 import './style.css'
 
-const defaults: Query = { period: period('1590'), search: '', minMappedCalls: 2 }
-function readQuery(): Query {
+const defaults: Query = {
+  period: period('1590'), allDates: false, search: '', minMappedCalls: 2, geo: undefined, country: undefined,
+}
+const countryModes = { either: 'Either', nationality: 'Nationality', service: 'Service' }
+const clearedFilters = { allDates: true, minMappedCalls: 0, geo: undefined, country: undefined }
+const allVoyages = { ...clearedFilters, search: '' }
+function readCountry(params: URLSearchParams, countries: string[]): CountryFilter | undefined {
+  const name = params.get('country')
+  const by = params.get('by')
+  if (name && countries.includes(name))
+    return { name, by: by === 'nationality' || by === 'service' ? by : 'either' }
+}
+function readQuery({ places, countries }: Catalogue): Query {
   const params = new URLSearchParams(location.search)
   const from = params.get('from') ?? '1590'
   const mapped = params.get('mapped') ?? ''
@@ -39,6 +54,9 @@ function readQuery(): Query {
   try {
     return {
       period: period(from, params.get('to') ?? from),
+      allDates: params.get('dates') === 'all',
+      geo: places.byLabel.get(params.get('place') ?? '') ?? readCircle(params.get('circle')),
+      country: readCountry(params, countries),
       minMappedCalls: /^\d+$/.test(mapped) && Number.isSafeInteger(minimum) ? minimum : defaults.minMappedCalls,
       search: params.get('q') ?? '',
       id: params.get('voyage') ?? undefined,
@@ -47,12 +65,59 @@ function readQuery(): Query {
     return defaults
   }
 }
-function writeQuery(q: Query) {
+function writeQuery(q: Query, places: Places) {
   const params = new URLSearchParams({ from: q.period.from, to: q.period.to })
+  if (q.allDates) params.set('dates', 'all')
+  if (q.geo) {
+    if ('name' in q.geo) params.set('place', places.label(q.geo))
+    else params.set('circle', [q.geo.lon, q.geo.lat, q.geo.radius].join(','))
+  }
+  if (q.country) {
+    params.set('country', q.country.name)
+    if (q.country.by !== 'either') params.set('by', q.country.by)
+  }
   if (q.id) params.set('voyage', q.id)
   if (q.search) params.set('q', q.search)
   if (q.minMappedCalls !== defaults.minMappedCalls) params.set('mapped', String(q.minMappedCalls))
   history.replaceState(null, '', '?' + params)
+}
+
+function Dialog({
+  title,
+  children,
+  close,
+}: {
+  title: string
+  children: React.ReactNode
+  close: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    // Close before unmount so the browser restores focus to the opener.
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={close}
+      onClick={e => {
+        if (e.target === ref.current) close()
+      }}
+    >
+      <div className="dialog-body">
+        <header className="flex justify-between items-center">
+          <h2>{title}</h2>
+          <button className="icon" aria-label="Close" onClick={close}>
+            <X />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  )
 }
 
 function Header({ catalogue }: { catalogue: Catalogue }) {
@@ -99,6 +164,26 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
             Filters to include voyages with fewer mapped calls. A voyage can match on partial dates or
             between competing readings, even when the ship was in port.
           </p>
+          {catalogue.countries.length > 0 && (
+            <>
+              <h3>Filter by country</h3>
+              <p>
+                Nationality identifies the vessel or fleet’s historical affiliation. Service tells
+                you who directed the voyage. If control changed, each country in the sequence matches.
+                Choose Either to search both fields.
+              </p>
+            </>
+          )}
+          <h3>Filter by geography</h3>
+          <p>
+            Click a place to filter by it, or Shift-drag from the center of an area to its edge.
+            On touch screens, choose Select area and drag. Voyages match if any mapped call or
+            area center falls inside. The map keeps their full itineraries.
+          </p>
+          <p>
+            Dates apply to the voyage as a whole. Click the date on the timeline to edit the range
+            in Filters, or choose All dates to remove the date filter.
+          </p>
           <h3>Sources</h3>
           <p>
             Choose Sources on a voyage for citations. Catalogue built {catalogue.index.build.built}. Geography
@@ -114,17 +199,216 @@ function Header({ catalogue }: { catalogue: Catalogue }) {
 }
 
 type Update = (patch: Partial<Query>) => void
-function Filters({ q, update, close }: { q: Query; update: Update; close: () => void }) {
+function EmptyCountry({ catalogue, q, country, update }: {
+  catalogue: Catalogue
+  q: Query
+  country: CountryFilter
+  update: Update
+}) {
+  const voyages = catalogue.query({ ...q, ...allVoyages, country })
+  if (!voyages.length) {
+    return (
+      <>
+        <span>No voyage lists {country.name} under {countryModes[country.by]}.</span>
+        <button type="button" className="link" onClick={() => update({ country: { ...country, by: 'either' } })}>
+          Match either nationality or service
+        </button>
+      </>
+    )
+  }
+  const reasons = []
+  if (!q.allDates && !voyages.some(v => overlaps(v.first_key, v.last_key, q.period))) {
+    if (voyages.every(v => v.first_key === null))
+      reasons.push(voyages.length === 1 ? 'The voyage is undated.' : 'All voyages are undated.')
+    else reasons.push('No voyage overlaps ' + spanLabel(q.period.lo, q.period.hi) + '.')
+  }
+  if (voyages.every(v => v.visits.length < q.minMappedCalls))
+    reasons.push(q.minMappedCalls === 1 ? 'There are no mapped calls.' : `Each voyage has fewer than ${q.minMappedCalls} mapped calls.`)
+  const count = voyages.length.toLocaleString('en-US')
+  return (
+    <>
+      <span>{reasons.join(' ') || 'No voyages match these filters.'}</span>
+      <button type="button" className="link" onClick={() => update({ ...allVoyages, country })}>
+        {voyages.length === 1 ? 'Show the only voyage' : 'Show all ' + count + ' voyages'} for {country.name}
+      </button>
+    </>
+  )
+}
+
+function Filters({ q, catalogue, update, focusDates, close }: {
+  q: Query
+  catalogue: Catalogue
+  update: Update
+  focusDates: boolean
+  close: () => void
+}) {
+  const { countries, places } = catalogue
+  const start = useRef<HTMLInputElement>(null)
+  const rangeMode = useRef<HTMLInputElement>(null)
+  const [allDates, setAllDates] = useState(!!q.allDates)
+  const [from, setFrom] = useState(q.period.from)
+  const [to, setTo] = useState(q.period.to === q.period.from ? '' : q.period.to)
+  const [submitted, setSubmitted] = useState(false)
   const minimum = useRef<HTMLInputElement>(null)
+  const [minMappedCalls, setMinimum] = useState(q.minMappedCalls)
+  const [geo, setGeo] = useState(q.geo)
+  const [name, setName] = useState(q.country?.name ?? '')
+  const [by, setBy] = useState<CountryFilter['by']>(q.country?.by ?? 'either')
+  const [showAll, setShowAll] = useState(false)
+  const area = q.geo && 'radius' in q.geo ? q.geo : undefined
+  const selected = geo && 'name' in geo ? places.label(geo) : geo ? 'circle' : ''
+  useLayoutEffect(() => {
+    if (focusDates) (q.allDates ? rangeMode : start).current?.focus()
+  }, [focusDates, q.allDates])
+  // Preview the same query we'll apply, before restricting it to one country.
+  const { draft, error } = useMemo(() => {
+    const draft = { period: q.period, allDates, search: q.search, minMappedCalls, geo }
+    const end = to.trim() || from.trim()
+    // Preserve the timeline's zoom and anchor when only other filters change.
+    if (allDates || (!q.allDates && from.trim() === q.period.from && end === q.period.to)) return { draft }
+    try {
+      return { draft: { ...draft, period: period(from, end) } }
+    } catch (err) {
+      return { error: (err as Error).message }
+    }
+  }, [q, allDates, from, to, minMappedCalls, geo])
+  const labels = useMemo(
+    () => [...places.byLabel.keys()].sort((a, b) => a.localeCompare(b)).map(label => <option key={label}>{label}</option>),
+    [places],
+  )
+  const totals = useMemo(() => countryCounts(catalogue.index.voyages, by), [catalogue, by])
+  const counts = useMemo(
+    () => draft && countryCounts(catalogue.query(draft), by),
+    [catalogue, draft, by],
+  )
+  const country = name ? { name, by } : undefined
+  function stepMinimum(step: number) {
+    minimum.current!.stepUp(step)
+    setMinimum(minimum.current!.valueAsNumber)
+  }
+  function apply(patch: Partial<Query>) {
+    update(patch)
+    close()
+  }
   return (
     <Dialog title="Filter voyages" close={close}>
       <form
         onSubmit={e => {
           e.preventDefault()
-          update({ minMappedCalls: minimum.current!.valueAsNumber })
-          close()
+          if (draft) apply({ ...draft, country })
+          else {
+            setSubmitted(true)
+            start.current?.scrollIntoView({ block: 'center' })
+          }
         }}
       >
+        <fieldset className="date-filter">
+          <legend className="sr-only">Dates</legend>
+          <div className="modes">
+            <label>
+              <input ref={rangeMode} type="radio" name="dates" checked={!allDates} onChange={() => setAllDates(false)} />
+              Date range
+            </label>
+            <label>
+              <input type="radio" name="dates" checked={allDates} onChange={() => setAllDates(true)} />
+              All dates
+            </label>
+            <button
+              type="button"
+              className="link ml-auto"
+              onClick={() => {
+                setAllDates(false)
+                setFrom(defaults.period.from)
+                setTo('')
+              }}
+            >
+              Reset to 1590
+            </button>
+          </div>
+          <div className="date-fields">
+            <label>
+              Start date
+              <input
+                ref={start}
+                required
+                disabled={allDates}
+                value={from}
+                onChange={e => setFrom(e.target.value)}
+                onFocus={e => e.target.select()}
+                aria-describedby="date-help"
+              />
+            </label>
+            <label>
+              End date <small>(optional)</small>
+              <input
+                placeholder="Same as start"
+                disabled={allDates}
+                value={to}
+                onChange={e => setTo(e.target.value)}
+                aria-describedby="date-help"
+              />
+            </label>
+          </div>
+          <p id="date-help">Use 1590, 1590-04, 1590-04-01 or 443 BCE.</p>
+          {submitted && error && <p className="error" role="alert">{error}</p>}
+        </fieldset>
+        {countries.length > 0 && (
+          <>
+            <div className="country-heading flex items-center justify-between">
+              <label htmlFor="country">Country</label>
+              {counts && counts.size < totals.size && (
+                <button type="button" className="link" onClick={() => setShowAll(!showAll)}>
+                  {showAll ? 'Show matches only' : 'Show all ' + totals.size}
+                </button>
+              )}
+            </div>
+            <select id="country" name="country" value={name} onChange={e => setName(e.target.value)}>
+              <option value="">Any country</option>
+              {countries.map(label => {
+                if (!counts) return <option key={label}>{label}</option>
+                const count = counts.get(label) ?? 0
+                const total = totals.get(label) ?? 0
+                if (!count && label !== name && !(showAll && total)) return null
+                const showTotal = (showAll || !count) && total > count
+                return (
+                  <option key={label} value={label}>
+                    {label} ({count.toLocaleString('en-US')}{showTotal && ' of ' + total.toLocaleString('en-US')})
+                  </option>
+                )
+              })}
+            </select>
+            <fieldset className="modes country-modes">
+              <legend className="sr-only">Match country by</legend>
+              {(Object.keys(countryModes) as CountryFilter['by'][]).map(mode => (
+                <label key={mode}>
+                  <input type="radio" name="by" value={mode} checked={by === mode} onChange={() => setBy(mode)} />
+                  {countryModes[mode]}
+                </label>
+              ))}
+            </fieldset>
+            {country && draft && counts && !counts.has(name) && (
+              <div className="country-empty" aria-live="polite">
+                <EmptyCountry
+                  catalogue={catalogue}
+                  q={draft}
+                  country={country}
+                  update={patch => apply({ ...draft, ...patch })}
+                />
+              </div>
+            )}
+          </>
+        )}
+        <label htmlFor="place">Mapped place</label>
+        <select
+          id="place"
+          name="place"
+          value={selected}
+          onChange={e => setGeo(e.target.value === 'circle' ? area : places.byLabel.get(e.target.value))}
+        >
+          <option value="">Any place</option>
+          {area && <option value="circle">Selected area · {radiusLabel(area.radius)}</option>}
+          {labels}
+        </select>
         <div className="minimum flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="mapped-calls">Minimum mapped calls</label>
           <div className="call-stepper flex items-center">
@@ -132,7 +416,7 @@ function Filters({ q, update, close }: { q: Query; update: Update; close: () => 
               type="button"
               className="icon"
               aria-label="Decrease minimum mapped calls"
-              onClick={() => minimum.current!.stepDown()}
+              onClick={() => stepMinimum(-1)}
             >
               <Minus />
             </button>
@@ -146,30 +430,22 @@ function Filters({ q, update, close }: { q: Query; update: Update; close: () => 
               max={Number.MAX_SAFE_INTEGER}
               step={1}
               defaultValue={q.minMappedCalls}
+              onInput={e => setMinimum(e.currentTarget.valueAsNumber)}
               aria-describedby="mapped-help"
             />
             <button
               type="button"
               className="icon"
               aria-label="Increase minimum mapped calls"
-              onClick={() => minimum.current!.stepUp()}
+              onClick={() => stepMinimum(1)}
             >
               <Plus />
             </button>
           </div>
         </div>
-        <p id="mapped-help">
-          Mapped points, areas and return visits count. Set to 0 to include unmapped voyages.
-        </p>
+        <p id="mapped-help">Mapped points, areas and return visits count. Set to 0 for no minimum.</p>
         <footer className="flex justify-between items-center">
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              update({ minMappedCalls: 0 })
-              close()
-            }}
-          >
+          <button type="button" className="link" onClick={() => apply(clearedFilters)}>
             Clear filters
           </button>
           <button type="submit" className="primary">
@@ -188,17 +464,20 @@ function when(v: Voyage) {
 function List({
   rows,
   q,
+  catalogue,
   update,
+  openFilters,
   focus,
   highlight,
 }: {
   rows: Voyage[]
   q: Query
+  catalogue: Catalogue
   update: Update
+  openFilters: () => void
   focus: ReadonlySet<Voyage>
   highlight: (voyages?: Voyage[]) => void
 }) {
-  const [filters, open] = useState(false)
   const [limit, show] = useState(50)
   const list = useRef<HTMLDivElement>(null)
   const mapped = rows.filter(v => v.visits.length).length
@@ -214,13 +493,17 @@ function List({
           <span className="count" aria-live="polite">
             {rows.length.toLocaleString('en-US')}
           </span>
-          <button className="filter ml-auto" onClick={() => open(true)}>
+          <button className="filter ml-auto" onClick={openFilters} aria-haspopup="dialog">
             <SlidersHorizontal size={15} /> Filters
           </button>
         </div>
         <p>
-          {mapped.toLocaleString('en-US')} mapped <b>·</b> {(rows.length - mapped).toLocaleString('en-US')}{' '}
-          unmapped
+          {q.geo ? (
+            'name' in q.geo ? catalogue.places.label(q.geo) : radiusLabel(q.geo.radius)
+          ) : (
+            <>{mapped.toLocaleString('en-US')} mapped <b>·</b> {(rows.length - mapped).toLocaleString('en-US')} unmapped</>
+          )}
+          {q.allDates && <><b>·</b> {rows.filter(v => v.first_key === null).length} undated</>}
         </p>
         <div className="search flex items-center gap-2">
           <Search size={17} />
@@ -237,20 +520,37 @@ function List({
             </button>
           )}
         </div>
-        {q.minMappedCalls > 0 && (
-          <div className="filters">
-            <button onClick={() => update({ minMappedCalls: 0 })}>
-              {q.minMappedCalls}+ mapped calls <X size={12} />
-            </button>
+        {(!q.allDates || q.country || q.minMappedCalls > 0) && (
+          <div className="filters flex flex-wrap gap-2">
+            {!q.allDates && (
+              <button title="Show all dates" onClick={() => update({ allDates: true })}>
+                <CalendarDays size={14} />
+                <span className="sr-only">Clear date filter for </span>
+                {spanLabel(q.period.lo, q.period.hi)}
+                <X size={12} />
+              </button>
+            )}
+            {q.country && (
+              <button onClick={() => update({ country: undefined })}>
+                <span className="sr-only">Clear country filter for </span>
+                {q.country.name}{q.country.by !== 'either' && ' · ' + countryModes[q.country.by]}
+                <X size={12} />
+              </button>
+            )}
+            {q.minMappedCalls > 0 && (
+              <button onClick={() => update({ minMappedCalls: 0 })}>
+                {q.minMappedCalls}+ mapped calls <X size={12} />
+              </button>
+            )}
           </div>
         )}
       </div>
       <div className="scroll" ref={list}>
         {!rows.length && (
           <div className="empty">
-            No matching voyages.
+            {q.country ? <EmptyCountry {...{ catalogue, q, update }} country={q.country} /> : 'No matching voyages.'}
             <button className="link" onClick={() => update(defaults)}>
-              Reset search and dates
+              Reset filters and search
             </button>
           </div>
         )}
@@ -304,7 +604,6 @@ function List({
           </button>
         )}
       </div>
-      {filters && <Filters {...{ q, update }} close={() => open(false)} />}
     </>
   )
 }
@@ -376,6 +675,9 @@ function RecordPanel({
   const [failed, fail] = useState(false)
   const [attempt, retry] = useState(0)
   const back = useRef<HTMLButtonElement>(null)
+  const vessel = v.record_scope === 'fleet'
+    ? ['Fleet', v.ship_name].filter(Boolean).join(' · ')
+    : v.ship_name || 'Unknown'
   useEffect(() => {
     if (new URLSearchParams(location.search).get('voyage') !== v.voyage_id)
       back.current?.focus({ preventScroll: true })
@@ -413,13 +715,20 @@ function RecordPanel({
       {sources && record && <VoyageSources title={v.title} record={record} close={() => showSources(false)} />}
       <article className="scroll detail">
         <h2>{v.title}</h2>
-        <p className="craft">
-          <small>{v.record_scope}</small> {v.ship_name}
-        </p>
-        <div className="dates">
-          {when(v)}
-          {v.time_basis === 'partial' ? ' · Partial dates' : ''}
-        </div>
+        <dl className="voyage-facts">
+          <dt>Vessel</dt>
+          <dd>{vessel}</dd>
+          <dt>Flag</dt>
+          <dd>{v.nationality || 'Unknown'}</dd>
+          {v.service && v.service !== v.nationality && (
+            <>
+              <dt>Service</dt>
+              <dd>{v.service}</dd>
+            </>
+          )}
+          <dt>Date</dt>
+          <dd>{when(v)}{v.time_basis === 'partial' && ' · Partial dates'}</dd>
+        </dl>
         {v.date_conflict && <p className="error">The source dates conflict.</p>}
         {failed && (
           <p>
@@ -453,6 +762,7 @@ function RecordPanel({
                 return (
                   <li
                     key={c.call_no}
+                    className={point && q.geo && includesPlace(q.geo, point) ? 'in-region' : undefined}
                     onPointerEnter={e => {
                       if (e.pointerType !== 'touch') previewCall(point?.call_no)
                     }}
@@ -491,7 +801,7 @@ function RecordPanel({
                           hi = c[`${kind}_max`]
                         return (
                           text && (
-                            <p key={kind} className={overlaps(lo, hi, q.period) ? 'matched' : ''}>
+                            <p key={kind} className={!q.allDates && overlaps(lo, hi, q.period) ? 'matched' : ''}>
                               {textLines(`${kind === 'arrival' ? 'Arrival' : 'Departure'} — ${text}`)}
                               {lo !== null && hi !== null && lo !== hi && <small>{spanLabel(lo, hi)}</small>}
                             </p>
@@ -529,14 +839,16 @@ function RecordPanel({
 }
 
 function Atlas({ catalogue }: { catalogue: Catalogue }) {
-  const [q, setQ] = useState(readQuery)
+  const { places } = catalogue
+  const [q, setQ] = useState(() => readQuery(catalogue))
+  const [filterSource, setFilterSource] = useState<'timeline' | 'list'>()
   const [hover, setHover] = useState(() => new Set<Voyage>())
   const [hoveredCall, previewCall] = useState<number>()
   const [locate, go] = useState<{ voyage: Voyage; point?: Visit }>()
-  const { id, period, search, minMappedCalls } = q
+  const { id, period, allDates, search, minMappedCalls, geo, country } = q
   const rows = useMemo(
-    () => catalogue.query({ period, search, minMappedCalls }),
-    [catalogue, period, search, minMappedCalls],
+    () => catalogue.query({ period, allDates, search, minMappedCalls, geo, country }),
+    [catalogue, period, allDates, search, minMappedCalls, geo, country],
   )
   const selected = rows.find(v => v.voyage_id === id)
   const focus = useMemo(() => (selected ? new Set([...hover, selected]) : hover), [hover, selected])
@@ -556,13 +868,16 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
   }
   useEffect(() => {
     if (q.id && !selected) setQ(prev => ({ ...prev, id: undefined }))
-    else writeQuery(q)
-  }, [q, selected])
+    else writeQuery(q, places)
+  }, [q, selected, places])
   return (
     <>
       <Header catalogue={catalogue} />
       <main>
         <AtlasMap
+          geo={geo}
+          places={places}
+          filter={geo => update(geo ? { geo, id: undefined } : { geo })}
           rows={rows}
           focus={focus}
           highlight={highlight}
@@ -571,7 +886,12 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
           locate={selected && selected === locate?.voyage ? locate : undefined}
           select={id => update({ id })}
         />
-        <Timeline {...{ q, catalogue, update }} />
+        <Timeline
+          {...{ q, catalogue }}
+          onSelect={period => update({ period, allDates: false })}
+          filtersOpen={!!filterSource}
+          openFilters={() => setFilterSource('timeline')}
+        />
         <aside aria-label="Voyage catalogue">
           {selected ? (
             <RecordPanel
@@ -581,10 +901,17 @@ function Atlas({ catalogue }: { catalogue: Catalogue }) {
               locate={point => go({ voyage: selected, point })}
             />
           ) : (
-            <List {...{ q, rows, update, focus, highlight }} />
+            <List {...{ q, rows, catalogue, update, focus, highlight }} openFilters={() => setFilterSource('list')} />
           )}
         </aside>
       </main>
+      {filterSource && (
+        <Filters
+          {...{ q, catalogue, update }}
+          focusDates={filterSource === 'timeline'}
+          close={() => setFilterSource(undefined)}
+        />
+      )}
     </>
   )
 }

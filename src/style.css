@@ -4,7 +4,7 @@
 @font-face{font-family:Inter;src:url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2');font-weight:100 900;font-display:swap}
 :root{
   --ink:#382a1e;--muted:#786b58;--accent:#973e27;--line:#d9cfba;--ivory:#fbf8ef;
-  --serif:Atlas,Georgia,serif;
+  --serif:Atlas,Georgia,serif;--geo:#20655e;
   color:var(--ink);background:var(--ivory);font:14px/1.45 Inter,sans-serif;
   font-synthesis:none;
 }
@@ -53,15 +53,29 @@ main{display:grid;grid-template-columns:minmax(0,1fr) clamp(348px,27vw,420px);
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='212' height='212'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.59' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' opacity='.57' d='M0 0h212v212H0z'/%3E%3C/svg%3E"),
   radial-gradient(ellipse at 42% 60%,transparent 50%,#af854e66 110%);}
 .map::after{content:"";box-shadow:inset 0 0 48px #73522317;}
+.geo-tools{position:absolute;top:16px;left:18px;right:18px;pointer-events:none;display:flex;align-items:start;gap:8px}
+.geo-tools>*{background:var(--ivory);border:1px solid #c8b897;border-radius:4px;box-shadow:0 1px 4px #523b2414}
+.geo-tools button{pointer-events:auto;white-space:nowrap}
+.geo-tools .filter{height:35px}
+.geo-tools .filter[aria-pressed=true],.geo-filter,.geo-tools>span{color:var(--geo);border-color:#669087}
+.geo-tools>span{font-size:12px;padding:7px 10px;line-height:19px}
+.geo-filter{display:flex;min-width:0;font-size:12.5px;font-weight:550}
+.geo-filter button{padding:0 10px;height:33px}
+.geo-filter button:first-child{overflow:hidden;text-overflow:ellipsis}
+.geo-filter button:last-child{border-left:1px solid #66908766}
 .map-pop{position:absolute;width:max-content;max-width:246px;padding:12px 16px;background:var(--ivory);z-index:2;
   box-shadow:0 4px 20px #523b2433;border:1px solid #bcaa8d;border-radius:5px;pointer-events:none;font-size:12px}
 .map-pop strong{font-size:19px;display:block;line-height:1.25}
-.map-pop.open{width:246px;pointer-events:auto;max-height:min(245px,90%);display:flex;flex-direction:column}
+.map-pop.open{width:246px;pointer-events:auto;display:flex;flex-direction:column}
 .pick-list{overflow-y:auto;overscroll-behavior:contain;margin-top:7px}
 .pick-list,.pick+.pick{border-top:1px solid var(--line)}
 .pick{display:block;padding:7px 0;width:100%;text-align:left;color:#67645e;outline-offset:-2px}
 .pick:hover,.pick:focus-visible{color:var(--accent)}
 .pick small{display:block;color:var(--muted);font-size:11px}
+.pick-filter{display:flex;align-items:center;gap:8px;color:var(--geo);font-size:12px;font-weight:520;justify-content:start;width:100%;padding:9px 0;
+  text-align:left;outline-offset:-2px;border-bottom:1px solid var(--line)}
+.pick-filter svg{flex:none}
+.pick-filter select{min-width:0;flex:1;cursor:pointer;outline-offset:-1px}
 
 /* Voyage register */
 aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:1px solid #cbbda2;min-height:0;min-width:0;--inset:26px}
@@ -73,7 +87,8 @@ aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:
 .search:focus-within{outline:1px solid #a77754}
 .search input{flex:1;width:100%;height:100%;font-size:13px;color:var(--ink);outline:none}
 .search input::placeholder{color:#8b806e}
-.filters button{font-size:12px;color:var(--accent);margin-top:13px;background:#f1e5d6;padding:4px 7px;border-radius:3px}
+.filters{margin-top:13px}
+.filters button{font-size:12px;color:var(--accent);background:#f1e5d6;padding:4px 7px;border-radius:3px}
 .scroll{overflow-y:auto;flex:1}
 .scroll,.pick-list{scrollbar-width:none}
 .scroll::-webkit-scrollbar,.pick-list::-webkit-scrollbar{display:none}
@@ -95,16 +110,14 @@ aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:
 .record-nav{padding:21px var(--inset);border-bottom:1px solid var(--line)}
 .record-nav .link:disabled{opacity:.5;text-decoration:none}
 .detail{padding:20px var(--inset) 44px;overflow-wrap:anywhere;font-size:13.5px}
-.detail h2{font-size:27px;font-weight:700;margin-bottom:10px}
-.craft{display:flex;align-items:baseline;gap:8px}
-.craft small{flex:none}
-.craft small{font:570 11px Inter;letter-spacing:.15em;text-transform:uppercase}
+.detail h2{font-size:27px;font-weight:700;margin-bottom:16px}
+.voyage-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:6px 16px;font-size:13px}
+.voyage-facts dt{color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase}
 .detail h3{margin:24px 0 8px}
 .detail h3 span{font:12px Inter;color:var(--muted);float:right;margin-top:6px}
 .detail p{margin-top:8px;line-height:1.65}
 .text-line{display:block}
 .text-line+.text-line{margin-top:.45em}
-.dates{color:var(--accent);margin-block:10px 14px}
 .calls li{border-top:1px solid var(--line);padding:12px 0}
 .calls button{display:flex;gap:10px;align-items:baseline;text-align:left;font:550 18px/1.25 var(--serif);width:100%}
 .calls button span{font:12px Inter;color:var(--muted);min-width:16px}
@@ -113,6 +126,7 @@ aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:
 .calls li>div{padding-left:26px}
 .calls small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
 .calls small svg{display:inline}
+.calls .in-region small:has(svg){color:var(--geo);font-weight:600}
 .calls li:has(.route-note){border-top:0;padding-top:0}
 .calls .route-note{display:flex;align-items:center;gap:9px;margin:0 0 12px}
 .route-note::before,.route-note::after{content:"";flex:1;border-top:1px dashed #b9aa8a}
@@ -126,9 +140,9 @@ aside{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;border-left:
 .play svg{fill:currentColor;width:15px;height:15px}
 .play svg.lucide-play{margin-left:2px}
 .stepper{gap:5px;margin-left:12px}
-.time-label{font:540 30px/1.2 var(--serif);display:flex;align-items:center;gap:10px}
+.time-label{font:540 30px/1.2 var(--serif)}
 .time-label.long{font-size:22px}
-.time-label svg{color:var(--muted)}
+.time-label:focus-visible{outline:none;color:var(--accent)}
 .time-actions{position:relative;flex-wrap:wrap;row-gap:9px}
 .track{margin-top:15px;height:var(--plot-height);cursor:grab;touch-action:none;user-select:none;
   position:relative;border-bottom:1px solid #aa9574}
@@ -151,14 +165,26 @@ dialog::backdrop{background:#382d2166}
 .dialog-body p{line-height:1.6;font-size:13px;margin:12px 0}
 .dialog-body a{color:var(--accent);text-decoration:underline}
 .dialog-body label{display:block;font-size:13px;margin-top:16px;font-weight:520}
-.dialog-body input:not([type]){display:block;width:100%;background:white;margin-top:5px;padding:9px 10px;border:1px solid var(--line);border-radius:3px;font:15px Inter}
+.dialog-body input:not([type]),.dialog-body select{display:block;width:100%;background:white;margin-top:5px;padding:9px 10px;border:1px solid var(--line);border-radius:3px;font:15px Inter}
 .dialog-body footer{margin-top:24px}
+.date-filter{border-bottom:1px solid var(--line);margin-top:12px;padding-bottom:15px}
+.date-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.date-fields label{margin-top:6px}
+.date-fields input:disabled{opacity:.55}
+.date-filter p{margin:7px 0 0}
+.modes{display:flex;align-items:center;flex-wrap:wrap;gap:0 18px}
+.modes label{display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;padding:6px 0}
+.modes input{accent-color:var(--accent)}
+.country-heading{margin-top:16px}
+.country-heading label{margin:0}
+.country-empty{display:grid;justify-items:start;gap:4px;color:var(--muted);margin-top:6px;font-size:13px}
+.country-modes{margin-top:5px}
 .minimum{margin-top:20px}
 .minimum label{margin:0;font-size:14px}
 .call-stepper{border:1px solid var(--line);border-radius:4px;background:white}
 .call-stepper input{appearance:textfield;width:44px;font-size:16px;text-align:center;font-variant-numeric:tabular-nums}
 .call-stepper input::-webkit-inner-spin-button,.call-stepper input::-webkit-outer-spin-button{appearance:none;margin:0}
-#mapped-help{color:var(--muted)}
+#date-help,#mapped-help{color:var(--muted)}
 dialog:has(.sources){width:min(540px,calc(100vw - 28px))}
 .sources{max-height:calc(85dvh - 100px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .sources h3{line-height:1.2}
@@ -189,10 +215,14 @@ dialog:has(.sources){width:min(540px,calc(100vw - 28px))}
   .stepper{gap:0;margin-left:6px}
 }
 @media(max-width:570px){
+  .dialog-body:has(.date-filter){padding:18px}
+  .modes{column-gap:12px}
+  .dialog-body input:not([type]),.dialog-body select{font-size:16px}
+  .geo-tools{top:10px;left:10px;right:10px}
   .wordmark{letter-spacing:.125em;font-size:9px;line-height:1.3;max-width:75px;padding-left:10px;margin-left:11px}
   .mast button span{display:none}
   .mast button+button{padding:7px;border:none}
-  .time-label{font-size:24px;gap:5px}
+  .time-label{font-size:24px}
   .stepper .icon{width:25px;flex-shrink:0}
   .time-label.long{font-size:16px}
   .play{width:32px;height:32px;flex-shrink:0}
@@ -201,4 +231,8 @@ dialog:has(.sources){width:min(540px,calc(100vw - 28px))}
 }
 @media(max-width:380px){
   .timeline{padding-inline:15px}
+  .modes{column-gap:9px}
+  .modes label,.modes .link,.minimum label{font-size:12px}
+  .date-fields{gap:8px}
+  .date-fields input:not([type]){padding-inline:6px}
 }

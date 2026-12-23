@@ -1,18 +1,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { MapPin, Radius, X } from 'lucide-react'
 import { type Voyage, type Visit, shortName } from './catalogue'
+import { distanceKm, earthRadius, radiusLabel, type Geography, type Location, type Places, type Region } from './geography'
 import { Layer } from './Layer'
 import { annotate, createMapText, type PortPlacement } from './mapLabels'
 import { face, rotate, zoomAt } from './globe'
-import { createChart, foreground, globeRadius, pick, type XY, type Camera, type Chart } from './mapScene'
+import { createChart, foreground, globeRadius, pick, screen, type XY, type Camera, type Chart } from './mapScene'
 
 type Size = { width: number; height: number }
 type Props = {
+  geo?: Geography
+  places: Places
+  filter: (geo?: Geography) => void
   rows: Voyage[]
   focus: ReadonlySet<Voyage>
   highlight: (voyages?: Voyage[]) => void
   selected?: Voyage
   hoveredCall?: number
-  select: (id: string) => void
+  select: (id: string | undefined) => void
   locate?: { voyage: Voyage; point?: Visit }
 }
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
@@ -41,21 +46,27 @@ function fit(size: Size, chart: Chart, points: Visit[]) {
 }
 
 type Pick = ReturnType<typeof pick> & { at: XY }
-export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select, locate }: Props) {
+export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select, locate, geo, places, filter }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ width: 0, height: 0, ratio: 1 })
-  const [chart, setChart] = useState(() => createChart())
+  const [chart, setChart] = useState(() => createChart(geo && [-geo.lon, -geo.lat]))
   const [camera, move] = useState<Camera | null>(null)
   const [picker, setPicker] = useState<{ hit: Pick; open: boolean; preview?: Voyage } | null>(null)
   const popup = picker?.open ? picker : null
   const marker = picker && !picker.open ? picker.hit.badge ?? picker.hit.points[0] : undefined
   const activeCall = marker?.hits.find(hit => hit.voyage === selected)?.point.call_no ?? hoveredCall
   const pointers = useRef(new Map<number, XY>())
-  const start = useRef<{ at: XY; voyage?: Voyage } | null>(null)
+  const start = useRef<{ at: XY; voyage?: Voyage; empty?: boolean; center?: Location } | null>(null)
+  const [drawing, setDrawing] = useState(false)
+  const [draft, setDraft] = useState<Region>()
+  const [keyRadius, setKeyRadius] = useState<number>()
   const frame = useRef(0)
   const pendingChart = useRef<Chart | null>(null)
   const last = useRef<Camera | null>(null)
   const cam = useMemo(() => camera ?? center(size), [camera, size])
+  const mid: XY = [size.width / 2, size.height / 2]
+  const previewArea = keyRadius ? { ...chart.unproject(mid, cam)!, radius: keyRadius } : draft
+  const area = previewArea ?? geo
   const map = useMemo(
     () => (size.width && size.height ? chart.background(size, cam) : null),
     [chart, cam, size],
@@ -65,11 +76,14 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
   const scene = useMemo(() => {
     if (!map) return null
     let active = focus
-    if (popup) active = new Set(popup.preview ? [popup.preview] : [...focus, ...popup.hit.voyages])
-    const routes = foreground(chart, size, cam, rows, active)
-    const numbered = popup?.preview && popup.preview !== selected ? undefined : selected
-    return annotate(routes, chart, cam, text, anchors, numbered, activeCall)
+    if (!selected && popup) active = new Set(popup.preview ? [popup.preview] : [...focus, ...popup.hit.voyages])
+    const routes = foreground(chart, size, cam, selected ? [selected] : rows, active)
+    return annotate(routes, chart, cam, text, anchors, selected, activeCall)
   }, [map, chart, size, cam, rows, focus, popup, selected, activeCall, text, anchors])
+  const overlay = useMemo(
+    () => scene && area ? chart.selection(area, cam, scene.fragment) : scene?.fragment,
+    [scene, area, chart, cam],
+  )
   useLayoutEffect(() => {
     if (!scene) return
     for (const [key, placement] of scene.placements) anchors.set(key, placement)
@@ -81,6 +95,16 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
   function dismiss() {
     setPicker(null)
     highlight()
+  }
+  function stopDrawing() {
+    setDrawing(false)
+    setDraft(undefined)
+    setKeyRadius(undefined)
+    start.current = null
+  }
+  function applyRegion({ lon, lat, radius }: Region) {
+    // Commit the same rounded values used by a shared link.
+    filter({ lon: +lon.toFixed(6), lat: +lat.toFixed(6), radius: +radius.toFixed(2) })
   }
   function commit(next: Camera, view?: Chart) {
     last.current = next
@@ -100,6 +124,7 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     commit(c, createChart(rotate(current, delta, globeRadius * c.scale)))
   }
   function zoom(factor: number, at: XY = [size.width / 2, size.height / 2]) {
+    if (start.current?.center) return
     const c = last.current ?? cam
     const scale = clamp(c.scale * factor, worldScale(size), 18)
     if (scale === c.scale) return
@@ -149,6 +174,16 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
   useEffect(() => {
     setPicker(null)
   }, [rows, selected])
+  function centerFilter(target: Geography) {
+    commit(cam, createChart([-target.lon, -target.lat]))
+  }
+  useEffect(() => {
+    if (!geo || !size.width) return
+    // A place chosen in Filters may be on the far side of the globe.
+    const xy = chart.project(geo.lon, geo.lat)
+    const [x, y] = xy ? screen(xy, cam) : [-1, -1]
+    if (x < 0 || y < 0 || x > size.width || y > size.height) centerFilter(geo)
+  }, [geo])
   useEffect(() => {
     if (locate?.voyage.visits.length && size.width) {
       const points = locate.point ? [locate.point] : locate.voyage.visits
@@ -173,25 +208,45 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     const at = local(e)
     pointers.current.set(e.pointerId, at)
     if (pointers.current.size > 1) {
-      start.current = null
+      stopDrawing()
       dismiss()
       return
     }
+    if (drawing || e.shiftKey) {
+      dismiss()
+      const center = chart.unproject(at, cam)
+      if (!center) {
+        pointers.current.delete(e.pointerId)
+        return
+      }
+      setKeyRadius(undefined)
+      setDrawing(true)
+      start.current = { at, center }
+      return
+    }
     const result = hit(e, at)
-    // Expand the preview now, but wait for release to select a single voyage.
-    if (result && result.voyages.length > 1) {
+    // A place always offers filtering. A single route opens directly on release.
+    if (result && (result.points.length || result.voyages.length > 1)) {
       start.current = { at }
       setPicker({ hit: result, open: true })
     } else {
-      start.current = { at, voyage: result?.voyages[0] }
+      start.current = { at, voyage: result?.voyages[0], empty: !result }
       setPicker(null)
     }
+  }
+  function circleAt(at: XY) {
+    const origin = start.current
+    if (!origin?.center || distance(at, origin.at) < 4) return
+    const edge = chart.unproject(at, cam, true)
+    if (!edge) return
+    const radius = distanceKm(origin.center, edge)
+    if (radius >= 0.5) return { ...origin.center, radius }
   }
   function drag(e: React.PointerEvent) {
     const at = local(e),
       held = pointers.current
     if (!held.has(e.pointerId)) {
-      if (!popup && e.pointerType !== 'touch') {
+      if (!drawing && !popup && e.pointerType !== 'touch') {
         const result = hit(e, at)
         setPicker(result && { hit: result, open: false })
         highlight(result?.voyages)
@@ -200,6 +255,10 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     }
     const prev = held.get(e.pointerId)!
     held.set(e.pointerId, at)
+    if (start.current?.center) {
+      setDraft(circleAt(at))
+      return
+    }
     const second = [...held].find(([key]) => key !== e.pointerId)?.[1]
     if (second) {
       start.current = null
@@ -212,8 +271,14 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     }
   }
   function release(e: React.PointerEvent) {
-    pointers.current.delete(e.pointerId)
+    if (!pointers.current.delete(e.pointerId)) return
     const origin = start.current
+    if (origin?.center) {
+      const circle = circleAt(local(e))
+      stopDrawing()
+      if (circle) applyRegion(circle)
+      return
+    }
     start.current = null
     if (!origin || distance(local(e), origin.at) > 5) {
       dismiss()
@@ -221,6 +286,7 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
     }
     highlight()
     if (origin.voyage) select(origin.voyage.voyage_id)
+    else if (origin.empty && selected) select(undefined)
   }
 
   return (
@@ -230,10 +296,28 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
         ref={host}
         tabIndex={0}
         role="region"
-        aria-label="Rotate the globe with arrow keys and zoom with plus or minus"
+        aria-label="Rotate the globe with arrow keys and zoom with plus or minus. Shift-drag to select an area."
         aria-description={scene?.description}
-        style={{ cursor: picker && !picker.open ? 'pointer' : undefined }}
+        style={{ cursor: drawing ? 'crosshair' : picker && !picker.open ? 'pointer' : undefined }}
         onKeyDown={e => {
+          if (e.key === 'Escape') {
+            pointers.current.clear()
+            stopDrawing()
+            dismiss()
+            return
+          }
+          if (start.current?.center) return
+          if (keyRadius && previewArea) {
+            if (e.key === 'Enter') {
+              applyRegion(previewArea)
+              stopDrawing()
+              return
+            }
+            if (['+', '=', '-'].includes(e.key)) {
+              setKeyRadius(clamp(keyRadius * (e.key === '-' ? 1 / 1.25 : 1.25), 1, Math.PI * earthRadius / 2))
+              return
+            }
+          }
           const keys: Record<string, XY> = {
             ArrowUp: [0, 50],
             ArrowDown: [0, -50],
@@ -246,29 +330,60 @@ export function AtlasMap({ rows, selected, hoveredCall, focus, highlight, select
           }
           if (e.key === '+' || e.key === '=') zoom(1.4)
           if (e.key === '-') zoom(1 / 1.4)
-          if (e.key === 'Escape') dismiss()
         }}
         onPointerDown={press}
         onPointerMove={drag}
         onPointerUp={release}
         onLostPointerCapture={e => {
           if (!pointers.current.delete(e.pointerId)) return
-          start.current = null
+          stopDrawing()
           dismiss()
         }}
         onPointerLeave={() => {
           if (!popup) dismiss()
         }}
       >
-        {map && scene && (
+        {map && overlay && (
           <>
             <Layer fragment={map} ratio={size.ratio} />
             <div className="paper" />
-            <Layer fragment={scene.fragment} ratio={size.ratio} />
+            <Layer fragment={overlay} ratio={size.ratio} />
           </>
         )}
       </div>
-      {picker && <Picker {...picker} select={select} onPreview={preview} close={dismiss} size={size} />}
+      <div className="geo-tools">
+        <button
+          className="filter"
+          title="Shift-drag on the globe to select an area"
+          aria-pressed={drawing}
+          onClick={e => {
+            dismiss()
+            if (drawing) return stopDrawing()
+            setDrawing(true)
+            host.current?.focus({ preventScroll: true })
+            if (!e.detail) setKeyRadius(earthRadius * worldScale(size) / cam.scale / 4)
+          }}
+        >
+          {drawing ? <X size={16} /> : <Radius size={16} />}
+          {drawing ? 'Cancel' : 'Select area'}
+        </button>
+        {drawing ? (
+          <span role="status">
+            {previewArea ? radiusLabel(previewArea.radius) : 'Drag from the center out'}
+            {keyRadius && ' · Arrows to move, +/− to resize, Enter to apply'}
+          </span>
+        ) : geo && (
+          <div className="geo-filter">
+            <button title="Center selection" onClick={() => centerFilter(geo)}>
+              {'name' in geo ? places.label(geo) : radiusLabel(geo.radius)}
+            </button>
+            <button aria-label="Clear geographic filter" onClick={() => filter()}>
+              <X size={15} />
+            </button>
+          </div>
+        )}
+      </div>
+      {picker && <Picker {...picker} {...{ select, places, filter, size }} onPreview={preview} close={dismiss} />}
     </section>
   )
 }
@@ -278,6 +393,8 @@ function Picker({
   open,
   size,
   select,
+  filter,
+  places,
   onPreview,
   close,
 }: {
@@ -285,6 +402,8 @@ function Picker({
   open: boolean
   size: Size
   select: Props['select']
+  filter: Props['filter']
+  places: Places
   onPreview: (voyage?: Voyage) => void
   close: () => void
 }) {
@@ -293,20 +412,26 @@ function Picker({
     points,
     voyages,
   } = hit
-  const marker = hit.badge ?? points[0]
-  const name = marker?.hits[0].point.name
-  // Keep the entire number bubble visible, even at the bottom of the map.
-  const badgeY = open ? undefined : hit.badge?.at[1]
-  const vertical = badgeY === undefined
-    ? { top: clamp(y + 14, 8, size.height - (open ? 255 : 100)) }
-    : badgeY > size.height / 2
-      ? { bottom: size.height - badgeY + 18 }
-      : { top: badgeY + 18 }
+  const marker = open ? points[0] : hit.badge ?? points[0]
+  const point = marker?.hits[0].point
+  const options = new Map<string, Visit>()
+  if (open) {
+    for (const p of points) {
+      for (const { point } of p.hits) options.set(places.label(point), point)
+    }
+  }
+  // Never put a button under the tap that opened it. Mobile browsers send
+  // the follow-up click to whatever now occupies that spot.
+  const anchor = open ? y : hit.badgeY ?? y
+  const above = anchor > size.height / 2
+  const available = (above ? anchor : size.height - anchor) - 26
+  const vertical = above ? { bottom: size.height - anchor + 18 } : { top: anchor + 18 }
   return (
     <div
       className={'map-pop ' + (open ? 'open' : '')}
       style={{
         left: clamp(x + 14, 8, size.width - 256),
+        maxHeight: open ? Math.min(245, available) : undefined,
         ...vertical,
       }}
       onKeyDown={e => {
@@ -314,12 +439,12 @@ function Picker({
       }}
     >
       <strong>
-        {name ?? (voyages.length === 1 ? shortName(voyages[0]) : 'Overlapping routes')}
+        {point ? places.label(point) : voyages.length === 1 ? shortName(voyages[0]) : 'Overlapping routes'}
         {marker?.area && ' · area'}
       </strong>
       {!open ? (
         <div>
-          {voyages.length > 1 ? voyages.length + ' voyages' : name ? shortName(voyages[0]) : voyages[0].title}
+          {voyages.length > 1 ? voyages.length + ' voyages' : point ? shortName(voyages[0]) : voyages[0].title}
         </div>
       ) : (
         <div
@@ -329,6 +454,34 @@ function Picker({
             if (!e.currentTarget.contains(e.relatedTarget)) onPreview()
           }}
         >
+          {options.size > 1 ? (
+            <label className="pick-filter">
+              <MapPin size={14} />
+              <select
+                aria-label="Filter by place"
+                value=""
+                onChange={e => {
+                  close()
+                  filter(options.get(e.target.value))
+                }}
+              >
+                <option value="" disabled>Filter by place…</option>
+                {Array.from(options.keys(), label => <option key={label}>{label}</option>)}
+              </select>
+            </label>
+          ) : point && (
+            <button
+              className="link pick-filter"
+              aria-label={'Filter by ' + places.label(point)}
+              onClick={() => {
+                close()
+                filter(point)
+              }}
+            >
+              <MapPin size={14} />
+              Filter by this place
+            </button>
+          )}
           {voyages.map(v => (
             <button
               className="pick"

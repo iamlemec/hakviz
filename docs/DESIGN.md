@@ -6,7 +6,7 @@ in the browser. Fetch the full catalogue entry and citations when someone
 selects a voyage.
 
 **Which voyages could have been underway on 1 June 1590?** The current
-extract gives 12 possible matches. Eleven have mapped calls. Three have dates
+atlas gives six possible matches. Two have dates
 that bracket the day even under the narrowest reading of their endpoints.
 None has a mapped arrival or departure dated to that day.
 
@@ -24,17 +24,16 @@ URL parameter. Count each `voyage_id` once, including each fleet. A name
 can recur on different voyages and most records have no ship name.
 
 1. Click a year, then Shift-click another or Shift-drag to set a range.
-   Enter a year, month or day, or two inclusive bounds. Keep the map view steady while changing
-   dates. Offer a reset to 1590.
+   Open **Filters** or click the timeline date to enter a year, month or day,
+   or two inclusive bounds. Keep the map view steady while changing dates.
+   Offer a reset to 1590.
 2. List the ship name when available, title, vessel or fleet, evidence span
    and mapped calls out of total calls. Flag partial or conflicting dates.
-   Include unmapped voyages when the minimum is zero. Distinguish
-   an empty result from matches without coordinates.
-3. Focus a row to highlight its itinerary. Select a row, route, call marker
-   or port name to open the voyage. For a shared port, offer all matching
-   voyages and their visits. Highlight all matching routes when the picker
-   opens. Hovering or focusing a row highlights only that voyage until the
-   pointer or focus leaves the list.
+3. Focus a row to highlight its itinerary. Select a row or a single route
+   to open the voyage. A call marker or port name opens a picker with the
+   place filter and matching visits. Highlight all matching routes when
+   the picker opens. Hovering or focusing a row highlights only that voyage
+   until the pointer or focus leaves the list.
    Keep the selection while it still matches. Offer **Fit voyage** explicitly.
 4. Show the original call dates, ordered calls, missing locations, reasons
    for breaks, purpose, outcome and notes. **Sources** opens the voyage
@@ -49,7 +48,49 @@ reported arrival at “Santa Cruz road off Barbary” (Agadir roadstead). On
 1 June the same voyage still matches, with no highlighted call. Its 17 calls
 include 12 points and two visits to Plymouth.
 
+## Geographic selection
+
+Keep one geographic filter in the query. A place matches its mapped name
+and coordinates. Disambiguate namesakes with coordinates in the list and
+the `place` URL parameter. A `circle=longitude,latitude,radius` link uses
+degrees and a radius in kilometers. A voyage matches once if any point or
+approximate area center lies within the selection, including its boundary.
+Keep all its calls when drawing the route and applying the mapped minimum.
+Date overlap applies to the voyage independently of the chosen calls.
+
+Shift-drag or arm **Select area** and drag. Invert the fitted projection
+at the press and release positions, clamping only the moving edge to the
+horizon. Preview the spherical circle while dragging, then apply it on
+release. Escape cancels the preview. D3 supplies spherical distances and
+circle coordinates. Stream the polygon through Gum's globe projection and
+draw it beneath the routes so it follows rotation and zoom.
+
+## Country selection
+
+Build the country list from the historical names in the full voyage index.
+Hide the control when the catalogue has no affiliations. A `country=Spain`
+link matches the vessel or fleet’s nationality or any country in its service
+sequence. Use `by=nationality` or `by=service` to restrict the match to
+one field. Split service on `→` for exact matching. Show the original
+service sequence between **Flag** and **Date** in the voyage details
+when it differs from nationality. Count each voyage once even if a country
+appears more than once. Apply the same country filter to the map, list and
+timeline independently of the places visited.
+
+Count the available countries before applying the country selection. Use
+the current search and the dates, geography, mapped minimum and match mode
+in the dialog. Show only countries with results by default, retaining the selected
+country even when its count drops to zero. Let **Show all** reveal the
+catalogue totals for that mode without changing the query. If the selection
+is empty, offer to clear other filters while keeping the country and mode.
+
 ## Date rules
+
+Pause playback when **Filters** opens. Apply the date range and other
+filters together. Fit the timeline to new dates and preserve its zoom and
+position when only the other filters change. Removing the date filter
+sets `dates=all` and keeps the previous bounds for resuming date selection.
+The timeline still applies the other filters.
 
 Use Hakluyt's [reported dates](../../hakluyt/docs/EXTRACTION.md#read-the-map).
 All windows are closed intervals. For day `d` query `[d, d]`. Expand an
@@ -93,7 +134,7 @@ finished build in place. Keep generated files in ignored `public/data/`.
 
 | Input | Use |
 | --- | --- |
-| `build.json` | Require schema version 2. Carry the build date, run and coverage into the index. |
+| `build.json` | Require schema version 2. Check full coverage and carry the build date and run into the index. |
 | `voyages.parquet` | One row per voyage, including the ordered `route`. Sort by `first_key NULLS LAST, voyage_id`. |
 | `voyages.duckdb` (read-only) | Supply the original calls, place names, area centers, event bounds, geographic sources and voyage notes. |
 
@@ -108,16 +149,21 @@ or uncertain order. Draw these links with dashes in the displayed call
 order. Keep the source leg counts unchanged.
 
 Read all `calls` with a left join to `places` by `place_id`. Attach events to
-points by `(voyage_id, call_no)`. Preserve the entire call list for details,
-including empty lists. Verify IDs, shared voyage fields and coverage totals
+points by `(voyage_id, call_no)`. Verify IDs, shared voyage fields and coverage totals
 across the inputs. Fail on mismatch. Keep nulls and export BIGINT IDs as
 decimal strings.
+
+For both local builds and downloaded releases, keep voyages with a usable
+span (`first_key <= last_key`, both present) and at least two mapped calls.
+Count points, area centers and return visits. Include partial dates. Recompute voyage coverage
+for this subset, counting area centers in `mapped_calls`. Write the index
+and detail pages from the same ordered IDs. Remove obsolete detail pages.
 
 ### Files served
 
 - `index.json` contains `{format: 1, build, pageSize: 128, pages, voyages}`.
   Each voyage carries `voyage_id`, `title`, `ship_name`, `record_scope`,
-  `first_key`, `last_key`, `time_basis`, `date_conflict`, start and end
+  `nationality`, `service`, `first_key`, `last_key`, `time_basis`, `date_conflict`, start and end
   `_min` and `_max`, `call_count` and `route`. Each point carries `lon`,
   `lat`, `approximate`, `break_before`, `call_no`, place `name` and arrival
   and departure `_min` and `_max`. The optional `areas` list carries centered
@@ -130,10 +176,14 @@ decimal strings.
   unmatched labels, match status, link flags, date text and place evidence.
   Never use the position in a filtered result to find a page.
 
-Measured in memory on the 16 December 2026 build (`hakluyt1`), compact JSON
-for this index was **1.53 MiB raw, 172 KiB gzipped**. The 26 detail pages
-had a median of **39 KiB gzipped** and a maximum of **58 KiB**. The source
-Parquet file alone is 537 KiB. Preparing the index once saves the browser
+Both files carry the same [voyage affiliations](../../hakluyt/docs/EXTRACTION.md#duckdb-schema).
+`nationality` describes the ship or fleet. `service` identifies who directed
+the passage and preserves changes such as `Spain → England` in a single string.
+Unknown values are null. Older releases omit both fields.
+
+The filtered index is **930 KiB raw, 91 KiB gzipped**. The seven detail pages
+have a median of **78 KiB gzipped** and a maximum of **103 KiB**.
+Preparing the index once saves the browser
 from loading a SQL engine, decoding Parquet or parsing long notes at startup.
 
 Serve JSON with HTTP compression. Revalidate the index and cache hashed pages
@@ -161,16 +211,16 @@ uses [D3 internally for projection](../../gum-jsx/gum-jsx-maps/package.json).
 
 ### Browser index
 
-In `src/catalogue.ts`, keep the sorted array intact, map ID to row number
-and save the first undated offset. For a dated query, binary-search the dated
-prefix for the first `first_key > hi`, scan earlier rows and discard those
-with `last_key < lo`. Apply the search and mapped call minimum and inspect points
-only for survivors. Return row numbers and matching call numbers. Cost is
+In `src/catalogue.ts`, keep the sorted array intact and map ID to row number.
+For a date range, binary-search for the first `first_key > hi`,
+scan earlier rows and discard those
+with `last_key < lo`. Apply the search and mapped call minimum and inspect
+the surviving visits for geographic matches. Filtering costs
 `O(log n + k + p)` for `k` candidate rows and `p` retained points. Even the
-widest dated search here visits only 1,864 rows and 4,093 mapped calls.
+widest search here visits 804 rows and 3,454 mapped calls.
 
-Start the timeline at 1500–1599, where 1,653 voyages overlap. Derive the
-full extent from the data (590 BCE–1879 CE in this build). Keep the visible
+Start the timeline at 1500–1599, where 736 voyages overlap. Derive the
+full extent from the data (443 BCE–1653 CE in this build). Keep the visible
 window separate from the selected dates. Zoom around the pointer or selection.
 Clicking the timeline or tabbing to it gives it keyboard focus. Left and
 right pan by half a window. Up or plus zooms in, and down or minus zooms
@@ -180,7 +230,7 @@ dates or filters changes the results.
 `src/timeScale.ts` divides the window into decades, five-year groups,
 years, months or days. Use the calendar in `src/dates.ts` to convert date
 keys to consecutive indices and back. In `Catalogue.histogram`, apply the
-search and mapped call minimum. Add one at each voyage's first visible
+search, geography and mapped call minimum. Add one at each voyage's first visible
 bar and subtract one after its last. A running sum counts each overlapping
 voyage once per bar, even when a bar spans multiple years.
 
@@ -244,7 +294,7 @@ beyond the visible hemisphere. Selecting a call brings it to the center.
    subpaths at the horizon so hits never cross an invisible section.
    Cache each voyage’s projected legs until the globe rotates. Draw shared
    legs once, including return trips over the same link.
-   Keep every matching voyage available in the picker.
+   Keep every visible voyage available in the picker.
    Clip segments to the viewport with a 16-pixel margin before
    drawing and hit testing. Preserve dash spacing across hidden sections.
    Add calls with `Points` grouped by style, including isolated visits.
@@ -259,12 +309,16 @@ for adapted locations and keep each `location_source` available.
   Avoid moving ship markers or inferred tracks.
 - Draw thin, translucent gray routes and gray calls. Hovering a route, port
   or list entry highlights matching voyages in rust with thicker strokes.
-  When a highlight is visible, fade other routes, calls and port names.
+  During a hover or keyboard preview, fade other routes, calls and port names.
   Keep label positions and list title weights steady on hover.
-  Give keyboard focus the same effect. Keep the selected voyage highlighted
-  with numbered calls except while previewing another voyage in the picker.
+  When a voyage is selected, draw only its route, numbered calls and port
+  names. Returning to the list restores all matching voyages.
 - Group coincident points for display, retaining every voyage ID and call
-  number. Keep a text equivalent in the list. Support the arrow keys for
+  number. Center each badge at the average screen position of its calls,
+  counting repeat visits separately. Show consecutive mapped visits in one
+  badge as a range, skipping unmapped calls. Separate returns after a mapped
+  stop elsewhere with a middle dot. Keep a text equivalent in the list.
+  Support the arrow keys for
   rotation and the plus and minus keys for zoom.
 - Consider every visible port at every zoom, including the full globe.
   Give the priority ports in [mapLabels.ts](../src/mapLabels.ts) first choice of space.
@@ -315,19 +369,20 @@ and show the same fragments with `<GumFragment>` until the first GPU draw.
 ## Checks before release
 
 Compare the exported index and browser results with direct DuckDB queries.
-Set **Minimum mapped calls** to zero to check totals that include unmapped voyages.
+Set **Minimum mapped calls** to two to include the entire atlas.
 These are reference counts for this build, never constants in the app.
 
-| Selection | Voyages | Mapped voyages | Mapped calls | Calls with a matching event |
-| --- | ---: | ---: | ---: | ---: |
-| 1590 | 57 | 47 | 104 | 11 |
-| 1 April 1590 | 12 | 11 | 36 | 1 |
-| 1 June 1590 | 12 | 11 | 36 | 0 |
-| 1585–1599 | 786 | 605 | 1,745 | 245 |
-| All dated | 1,864 | 1,443 | 4,093 | 560 |
+| Selection | Voyages | Mapped calls | Calls with a matching event |
+| --- | ---: | ---: | ---: |
+| 1590 | 23 | 80 | 11 |
+| 1 April 1590 | 6 | 31 | 1 |
+| 1 June 1590 | 6 | 31 | 0 |
+| 1585–1599 | 320 | 1,460 | 222 |
+| All dates | 804 | 3,454 | 508 |
 
-1. Check inclusive edges, nulls, 443 BCE (two matches, both mapped) and
-   partial dates. Check that undated records stay out of timeline counts.
+1. Check inclusive edges, nulls, 443 BCE (one match) and
+   partial dates. Verify that each detail ID appears exactly once in the
+   index and that every voyage has dates and at least two mapped visits.
 2. Check the lines from call 6 to 8 on voyage 40 and from 2 to 7 on
    Hopewell (8390). On Hart (18), check consistent dashes through calls 2–7.
    Verify the dashed line from 2 to 4 on 8359, the three

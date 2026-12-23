@@ -1,103 +1,10 @@
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Gum, GUM } from '@gum-jsx/react'
 import { Fonts } from '@gum-jsx/core'
-import { CalendarDays, ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
 import { period, spanLabel, step, year, type Span, type Period } from './dates'
 import { axisTicks, clamp, fit, levels, timeScale } from './timeScale'
 import type { Catalogue, Query } from './catalogue'
-
-export function Dialog({
-  title,
-  children,
-  close,
-}: {
-  title: string
-  children: React.ReactNode
-  close: () => void
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    // Close before unmount so the browser restores focus to the opener.
-    return () => dialog.close()
-  }, [])
-  return (
-    <dialog
-      ref={ref}
-      aria-label={title}
-      onCancel={close}
-      onClick={e => {
-        if (e.target === ref.current) close()
-      }}
-    >
-      <div className="dialog-body">
-        <header className="flex justify-between items-center">
-          <h2>{title}</h2>
-          <button className="icon" aria-label="Close" onClick={close}>
-            <X />
-          </button>
-        </header>
-        {children}
-      </div>
-    </dialog>
-  )
-}
-
-function Dates({ value, close, change }: { value: Period; close: () => void; change: (p: Period) => void }) {
-  const [from, setFrom] = useState(value.from)
-  const [to, setTo] = useState(value.to === value.from ? '' : value.to)
-  const [error, warn] = useState('')
-  return (
-    <Dialog title="Choose dates" close={close}>
-      <form
-        onSubmit={e => {
-          e.preventDefault()
-          try {
-            change(period(from, to.trim() || from))
-            close()
-          } catch (e) {
-            warn((e as Error).message)
-          }
-        }}
-      >
-        <p>Enter a year, month or day, such as 1590, 1590-04 or 1590-04-01. For earlier years, use 443 BCE.</p>
-        <label>
-          Start date
-          <input
-            autoFocus
-            required
-            value={from}
-            onChange={e => setFrom(e.target.value)}
-            onFocus={e => e.target.select()}
-          />
-        </label>
-        <label>
-          End date <small>(optional)</small>
-          <input placeholder="Same as start" value={to} onChange={e => setTo(e.target.value)} />
-        </label>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer className="flex justify-between items-center">
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              change(period('1590'))
-              close()
-            }}
-          >
-            Reset to 1590
-          </button>
-          <button className="primary">Apply dates</button>
-        </footer>
-      </form>
-    </Dialog>
-  )
-}
 
 // Only bars go through Gum. Tick labels and inputs share the same frame in CSS.
 const faces = new Fonts()
@@ -126,7 +33,13 @@ const Bars = memo(function Bars({ counts, w, h, selected, hovered }: BarsProps) 
   )
 })
 
-type Props = { catalogue: Catalogue; q: Query; update: (patch: Partial<Query>) => void }
+type Props = {
+  catalogue: Catalogue
+  q: Query
+  onSelect: (period: Period) => void
+  filtersOpen: boolean
+  openFilters: () => void
+}
 type Drag = {
   action: 'range' | 'pan' | 'move'
   start: number
@@ -141,8 +54,8 @@ function domain([first, last]: Span, p: Period): Span {
   return [Math.min(first, year(p.lo)), Math.max(last, year(p.hi))]
 }
 
-export function Timeline({ catalogue, q, update }: Props) {
-  const { period: p, search, minMappedCalls } = q
+export function Timeline({ catalogue, q, onSelect, filtersOpen, openFilters }: Props) {
+  const { period: p, allDates, search, minMappedCalls, geo, country } = q
   const extent = domain(catalogue.extent, p)
   const [first, last] = extent
   const [view, setView] = useState(() => fit(p, extent, true))
@@ -153,22 +66,22 @@ export function Timeline({ catalogue, q, update }: Props) {
   const end = start + count - 1
   const a = index(p.lo),
     b = index(p.hi)
-  const visible = a <= end && b >= start
+  const visible = !allDates && a <= end && b >= start
   const selected = useMemo<Span | undefined>(
     () => (visible ? [a - start, b - start] : undefined),
     [visible, a, b, start],
   )
   const bins = useMemo(() => Array.from({ length: count }, (_, i) => bin(start + i)), [bin, start, count])
   const counts = useMemo(
-    () => catalogue.histogram({ search, minMappedCalls }, index, start, count),
-    [catalogue, search, minMappedCalls, index, start, count],
+    () => catalogue.histogram({ search, minMappedCalls, geo, country }, index, start, count),
+    [catalogue, search, minMappedCalls, geo, country, index, start, count],
   )
-  const [modal, open] = useState(false)
   const [play, toggle] = useState(false)
   const [hover, mark] = useState<number>()
   const [size, resize] = useState([0, 0])
   const track = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
+  const localSelection = useRef(p)
   const anchor = useRef<{ selection: Period; origin: Period } | null>(null)
   const pending = useRef(0)
   const ticks = useMemo(() => axisTicks(bins, scale.unit, scale.group, size[0]), [bins, scale, size])
@@ -192,6 +105,10 @@ export function Timeline({ catalogue, q, update }: Props) {
   function pan(direction: number) {
     show(windowAt(start + direction * Math.ceil(count / 2)))
   }
+  function select(next: Period) {
+    localSelection.current = next
+    onSelect(next)
+  }
   // Keep the first bar fixed across repeated Shift-clicks, even when crossing
   // it. Dates set elsewhere (playback, date entry, etc.) start a new selection.
   function rangeOrigin() {
@@ -202,10 +119,10 @@ export function Timeline({ catalogue, q, update }: Props) {
     const next = target.hi < origin.lo ? period(target.from, origin.to) : period(origin.from, target.to)
     const selection = next.from === p.from && next.to === p.to ? p : next
     anchor.current = { selection, origin }
-    if (selection !== p) update({ period: selection })
+    if (selection !== p || allDates) select(selection)
   }
   function viewKey(e: React.KeyboardEvent) {
-    if (modal || drag.current || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    if (drag.current || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
     if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       toggle(false)
       const origin = rangeOrigin()
@@ -220,15 +137,11 @@ export function Timeline({ catalogue, q, update }: Props) {
     else return
     e.preventDefault()
   }
-  function choose(next: Period) {
-    show(fit(next, domain(catalogue.extent, next), true))
-    update({ period: next })
-  }
-  // The results panel can also reset the dates. Follow date changes only,
-  // so panning away from the selection never snaps the viewport back.
+  // Fit dates entered in Filters, even a single day within a visible year.
+  // Keep the current zoom for selections made on the timeline itself.
   useLayoutEffect(() => {
-    if (!visible) show(fit(p, extent, true))
-  }, [p])
+    if (!allDates && (p !== localSelection.current || !visible)) show(fit(p, extent, true))
+  }, [p, allDates])
   function advance(delta: number) {
     try {
       const next = step(p, delta)
@@ -238,20 +151,20 @@ export function Timeline({ catalogue, q, update }: Props) {
       }
       const edge = index(delta > 0 ? next.hi : next.lo)
       if (!visible || edge < start || edge > end) show(scale.focus(next))
-      update({ period: next })
+      select(next)
     } catch {
       toggle(false)
     }
   }
   useEffect(() => {
     if (!play) return
-    if (modal) {
+    if (filtersOpen || allDates) {
       toggle(false)
       return
     }
     const timer = setTimeout(() => advance(1), 950)
     return () => clearTimeout(timer)
-  }, [play, modal, p])
+  }, [play, filtersOpen, p, allDates])
 
   const onWheel = useEffectEvent((e: WheelEvent) => {
     const rect = track.current!.getBoundingClientRect()
@@ -309,10 +222,10 @@ export function Timeline({ catalogue, q, update }: Props) {
     mark(at)
     const next = scale.shift(initial, at - origin, start)
     if (next.from === p.from && next.to === p.to) return
-    pending.current = requestAnimationFrame(() => update({ period: next }))
+    pending.current = requestAnimationFrame(() => select(next))
   }
 
-  const label = spanLabel(p.lo, p.hi)
+  const label = allDates ? 'All dates' : spanLabel(p.lo, p.hi)
   const tipIndex = hover === undefined ? -1 : hover - start
   const tip = bins[tipIndex]
   function band(from: number, to: number) {
@@ -337,7 +250,10 @@ export function Timeline({ catalogue, q, update }: Props) {
           className="play"
           title={play ? 'Pause' : 'Play timeline'}
           aria-label={play ? 'Pause' : 'Play timeline'}
-          onClick={() => toggle(!play)}
+          onClick={() => {
+            if (allDates) select(p)
+            toggle(!play)
+          }}
         >
           {play ? <Pause /> : <Play />}
         </button>
@@ -347,11 +263,11 @@ export function Timeline({ catalogue, q, update }: Props) {
           </button>
           <button
             className={'time-label' + (label.length > 14 ? ' long' : '')}
-            onClick={() => open(true)}
-            title="Choose dates"
+            onClick={openFilters}
+            aria-haspopup="dialog"
+            title="Edit dates in Filters"
           >
             {label}
-            <CalendarDays size={17} />
           </button>
           <button aria-label="Next period" className="icon" onClick={() => advance(1)}>
             <ChevronRight />
@@ -371,7 +287,7 @@ export function Timeline({ catalogue, q, update }: Props) {
           if (e.button !== 0 || !e.isPrimary) return
           toggle(false)
           const origin = position(e)
-          const action = e.shiftKey ? 'range' : origin >= a && origin <= b ? 'move' : 'pan'
+          const action = e.shiftKey ? 'range' : visible && origin >= a && origin <= b ? 'move' : 'pan'
           drag.current = { action, start, origin, x: e.clientX, pointer: e.pointerId, initial: p, moved: false }
           e.currentTarget.setPointerCapture(e.pointerId)
           mark(origin)
@@ -390,7 +306,7 @@ export function Timeline({ catalogue, q, update }: Props) {
             cancelAnimationFrame(pending.current)
             const at = position(e)
             const moved = active.moved || at !== active.origin
-            selectRange(moved ? bin(active.origin) : rangeOrigin(), at)
+            selectRange(moved || allDates ? bin(active.origin) : rangeOrigin(), at)
           } else if (!active.moved) {
             selectRange(bin(active.origin), active.origin)
           }
@@ -417,16 +333,15 @@ export function Timeline({ catalogue, q, update }: Props) {
           </span>
         ))}
         {/* Keep the lighter hover tint separate from the selection tint. */}
-        {hover !== undefined && hover >= a && hover <= b ? (
+        {!allDates && (hover !== undefined && hover >= a && hover <= b ? (
           <>
             {band(a, hover - 1)}
             {band(hover + 1, b)}
           </>
         ) : (
           band(a, b)
-        )}
+        ))}
       </div>
-      {modal && <Dates value={p} close={() => open(false)} change={choose} />}
     </section>
   )
 }

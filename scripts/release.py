@@ -9,8 +9,13 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+if __package__:
+    from . import export
+else:
+    import export
+
 REPO = "iamlemec/hakviz"
-DATA = Path("public/data")
+DATA = export.OUT
 PIN = Path("data-version.txt")
 ASSET = "data.zip"
 
@@ -61,7 +66,13 @@ def fetch():
     if sha256(data).hexdigest() != digest:
         sys.exit(f"Checksum mismatch for {tag}")
     with ZipFile(BytesIO(data)) as src:
-        src.extractall(DATA)
+        index = json.loads(src.read("index.json"))
+        if index["format"] != 1 or index["build"]["schema_version"] != 2:
+            sys.exit(f"Unsupported catalogue version in {tag}")
+        records = {}
+        for page in index["pages"]:
+            records.update(json.loads(src.read(page)))
+    export.write_catalogue(index["build"], index["voyages"], records)
     print(f"Fetched {tag}")
 
 

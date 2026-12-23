@@ -241,6 +241,42 @@ type Label = { x: number; y: number; halfWidth: number; halfHeight: number }
 // with a zero-length line. Both use the same screen-space label clearance.
 type SymbolBounds = { at: XY; radius: number; halfLine: number }
 
+// Follow the mapped itinerary so unmapped calls don't split a range, but
+// a visit to another badge (even offscreen) separates a later return.
+export function callBadgeLabel(nums: number[], visits: { call_no: number }[]) {
+  if (nums.length === 1) return String(nums[0])
+  const calls = new Set(nums)
+  const ranges: string[] = []
+  for (let i = 0; i < visits.length; i++) {
+    const first = visits[i].call_no
+    if (!calls.has(first)) continue
+    while (i + 1 < visits.length && calls.has(visits[i + 1].call_no)) i++
+    const last = visits[i].call_no
+    ranges.push(first === last ? String(first) : `${first}-${last}`)
+  }
+  return ranges.join('·')
+}
+
+export function groupCallBadges(dots: Marker[], selected: Voyage) {
+  const groups: { at: XY; nums: number[]; markers: Marker[] }[] = []
+  for (const marker of dots) {
+    const [x, y] = marker.at
+    const nums = marker.hits.filter(h => h.voyage === selected).map(h => h.point.call_no)
+    if (!nums.length) continue
+    // Keep membership relative to the first marker as the badge center moves.
+    const group = groups.find(({ markers: [first] }) => Math.hypot(x - first.at[0], y - first.at[1]) < badgeSize + 2)
+    if (group) {
+      group.nums.push(...nums)
+      group.markers.push(marker)
+      // A marker can represent multiple visits. Give each call equal weight.
+      const weight = nums.length / group.nums.length
+      const [cx, cy] = group.at
+      group.at = [cx + (x - cx) * weight, cy + (y - cy) * weight]
+    } else groups.push({ at: marker.at, nums, markers: [marker] })
+  }
+  return groups
+}
+
 function portSymbols(dots: Marker[], selected?: Voyage, hoveredCall?: number) {
   // Hover grows the dot into the gap without displacing the name.
   const symbols = dots.map(({ at }) => ({ at, radius: dotRadius, halfLine: 0 }))
@@ -248,33 +284,22 @@ function portSymbols(dots: Marker[], selected?: Voyage, hoveredCall?: number) {
   const badges: Placement[] = []
   if (!selected) return { symbols, anchors, badges }
 
-  // Only the visible voyage needs space for grouped call numbers.
-  const groups: { at: XY; nums: number[]; markers: Marker[] }[] = []
-  for (const marker of dots) {
-    const [x, y] = marker.at
-    const nums = marker.hits.filter(h => h.voyage === selected).map(h => h.point.call_no)
-    if (!nums.length) continue
-    symbols[marker.index].radius = highlightedDotRadius
-    const group = groups.find(({ at }) => Math.hypot(x - at[0], y - at[1]) < badgeSize + 2)
-    if (group) {
-      group.nums.push(...nums)
-      group.markers.push(marker)
-    } else groups.push({ at: marker.at, nums, markers: [marker] })
-  }
-  for (const { at, nums, markers } of groups) {
+  for (const { at, nums, markers } of groupCallBadges(dots, selected)) {
     const inverted = hoveredCall !== undefined && nums.includes(hoveredCall)
     // A shared badge follows the highlighted call when points and areas overlap.
     const area = inverted
       ? selected.visits.find(v => v.call_no === hoveredCall)?.place_type === 'area'
       : markers.every(m => m.area)
     const render = inverted ? (area ? invertedAreaBadge : invertedBadge) : (area ? areaBadge : normalBadge)
-    const badge = with_hit(render(nums.join('·')), { id: 'badge', index: markers[0].index, area: 'bounds' })
+    const label = callBadgeLabel(nums, selected.visits)
+    const badge = with_hit(render(label), { id: 'badge', index: markers[0].index, area: 'bounds' })
     const { width, height } = badge.size
     const symbol = { at, radius: height / 2, halfLine: (width - height) / 2 }
     symbols.push(symbol)
     badges.push(place_fragment(badge, [at[0] - width / 2, at[1] - height / 2]))
     // A covered port's name belongs at the edge of its shared number.
     for (const marker of markers) {
+      symbols[marker.index].radius = highlightedDotRadius
       if (touches(symbol, marker.at[0], marker.at[1], 0, 0, 0)) anchors[marker.index] = symbol
     }
   }
